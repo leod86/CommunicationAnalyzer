@@ -20,6 +20,7 @@ class ElaToolBar;
 class ElaToggleButton;
 class ElaToolButton;
 class ColorSwatchButton;
+class QAction;
 class QFile;
 class QStandardItemModel;
 class QSplitter;
@@ -41,6 +42,8 @@ public:
     ~MonitorPage() override;
     // 获取当前断帧等待时间。
     int frameTimeout() const;
+    // 获取当前传输方式，0为串口，1为BLE。
+    int transport() const;
     // 获取放置在主窗口顶部的串口配置工具栏。
     ElaToolBar* serialToolBar() const;
 
@@ -55,10 +58,20 @@ signals:
     void sendDataRequested(const QByteArray& data);
     // 通知串口控制器更新断帧等待时间。
     void frameTimeoutChanged(int milliseconds);
+    // 通知当前传输方式发生变化。
+    void transportChanged(int transport);
+    // 请求扫描 BLE 设备。
+    void bleScanRequested();
+    // 请求连接指定编号的 BLE 设备。
+    void bleOpenRequested(const QString& id);
 
 public slots:
     // 更新页面中的串口列表和设备描述。
     void updatePorts(const QStringList& portNames, const QStringList& descriptions);
+    // 更新页面中的 BLE 设备列表和设备描述。
+    void updateBleDevices(const QStringList& ids, const QStringList& descriptions);
+    // 更新 BLE 扫描状态。
+    void setBleScanning(bool scanning);
     // 更新串口连接状态。
     void setConnectionState(bool connected, const QString& description);
     // 追加串口接收数据。
@@ -71,6 +84,8 @@ public slots:
 private slots:
     // 处理连接开关状态变化。
     void handleConnectionToggled(bool checked);
+    // 处理传输方式切换。
+    void handleTransportChanged(int index);
     // 处理发送按钮点击事件。
     void handleSendClicked();
     // 文本输入变化后同步生成HEX内容。
@@ -219,6 +234,10 @@ private:
     void updateSelectionLength();
     // 根据连接状态启用或锁定硬件参数。
     void setHardwareControlsEnabled(bool enabled);
+    // 按当前传输方式刷新界面状态并重填端口列表。
+    void applyTransportMode();
+    // 用指定列表重填端口选择框并保留原选择或首选项。
+    void fillPortComboBox(const QStringList& ids, const QStringList& descriptions);
     // 将接收窗口滚动到指定搜索结果对应的文档块。
     void locateTrafficSearchResult(int blockId);
 
@@ -276,9 +295,16 @@ private:
     QList<ProtocolConfig> _protocolConfigs;
     int _nextProtocolConfigNumber{1};
     QString _preferredPortName;
+    QString _preferredBleDeviceId;
+    QList<QAction*> _serialOnlyActions;
+    QStringList _serialPortIds;
+    QStringList _serialPortDescriptions;
+    QStringList _bleDeviceIds;
+    QStringList _bleDeviceDescriptions;
     QString _trafficSearchQuery;
     int _nextTrafficSearchBlockId{0};
     bool _connected{false};
+    bool _bleScanning{false};
     quint64 _rxBytes{0};
     quint64 _txBytes{0};
     quint64 _lastRxBytes{0};

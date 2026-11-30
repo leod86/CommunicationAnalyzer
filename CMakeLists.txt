@@ -19,6 +19,11 @@ if(NOT COMMUNICATION_ANALYZER_VERSION MATCHES "^[0-9]+\\.[0-9]+\\.[0-9]+$")
     )
 endif()
 
+option(COMMUNICATION_ANALYZER_REQUIRE_BLE
+    "Fail configuration when the Qt Bluetooth module required by the BLE channel is missing"
+    OFF
+)
+
 option(COMMUNICATION_ANALYZER_RUN_AFTER_BUILD
     "Launch CommunicationAnalyzer automatically after a successful build"
     ON
@@ -40,6 +45,11 @@ endif()
 
 find_package(QT NAMES Qt6 REQUIRED COMPONENTS Network Widgets SerialPort)
 find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Network Widgets SerialPort)
+# BLE channel is optional: Qt Bluetooth on Windows is only available for MSVC kits.
+find_package(Qt${QT_VERSION_MAJOR} QUIET OPTIONAL_COMPONENTS Bluetooth)
+if(NOT TARGET Qt${QT_VERSION_MAJOR}::Bluetooth AND COMMUNICATION_ANALYZER_REQUIRE_BLE)
+    message(FATAL_ERROR "Qt Bluetooth module not found, but COMMUNICATION_ANALYZER_REQUIRE_BLE is ON")
+endif()
 
 # Build only the Ela component library and skip its example application.
 add_subdirectory(
@@ -75,6 +85,18 @@ qt_add_executable(CommunicationAnalyzer
 )
 
 target_include_directories(CommunicationAnalyzer PRIVATE src)
+
+if(TARGET Qt${QT_VERSION_MAJOR}::Bluetooth)
+    target_sources(CommunicationAnalyzer PRIVATE
+        src/communication/BleController.cpp
+        src/communication/BleController.h
+    )
+    target_link_libraries(CommunicationAnalyzer PRIVATE Qt${QT_VERSION_MAJOR}::Bluetooth)
+    target_compile_definitions(CommunicationAnalyzer PRIVATE COMMUNICATION_ANALYZER_HAS_BLE=1)
+    message(STATUS "BLE channel: enabled")
+else()
+    message(STATUS "BLE channel: disabled (Qt Bluetooth module not found)")
+endif()
 
 target_link_libraries(CommunicationAnalyzer PRIVATE
     Ela::WidgetTools

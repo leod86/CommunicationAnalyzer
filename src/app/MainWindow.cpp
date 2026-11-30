@@ -1,6 +1,9 @@
 #include "app/MainWindow.h"
 
 #include "communication/SerialController.h"
+#ifdef COMMUNICATION_ANALYZER_HAS_BLE
+#include "communication/BleController.h"
+#endif
 #include "ElaToolBar.h"
 #include "pages/AboutPage.h"
 #include "pages/MonitorPage.h"
@@ -20,6 +23,9 @@ MainWindow::MainWindow(QWidget* parent)
     , _settingPage(new SettingPage(this))
     , _aboutPage(new AboutPage(this))
     , _serialController(new SerialController(this))
+#ifdef COMMUNICATION_ANALYZER_HAS_BLE
+    , _bleController(new BleController(this))
+#endif
 {
     // 初始化窗口及业务信号连接。
     initializeWindow();
@@ -30,6 +36,15 @@ MainWindow::MainWindow(QWidget* parent)
 
     // 首次启动时刷新可用串口。
     _serialController->refreshPorts();
+
+#ifdef COMMUNICATION_ANALYZER_HAS_BLE
+    // 同步断帧时间到 BLE 控制器，并在恢复为 BLE 通道时开始扫描。
+    _bleController->setFrameTimeout(_monitorPage->frameTimeout());
+    if (_monitorPage->transport() == 1)
+    {
+        _bleController->startScan();
+    }
+#endif
 }
 /*****************************************************
 函数名称：MainWindow::~MainWindow()
@@ -80,10 +95,27 @@ void MainWindow::initializeConnections()
             _serialController, &SerialController::refreshPorts);
     connect(_monitorPage, &MonitorPage::openPortRequested,
             _serialController, &SerialController::openPort);
-    connect(_monitorPage, &MonitorPage::closePortRequested,
-            _serialController, &SerialController::closePort);
-    connect(_monitorPage, &MonitorPage::sendDataRequested,
-            _serialController, &SerialController::writeData);
+    // 关闭与发送按当前传输方式转发到对应通道。
+    connect(_monitorPage, &MonitorPage::closePortRequested, this, [this]() {
+#ifdef COMMUNICATION_ANALYZER_HAS_BLE
+        if (_monitorPage->transport() == 1)
+        {
+            _bleController->closeDevice();
+            return;
+        }
+#endif
+        _serialController->closePort();
+    });
+    connect(_monitorPage, &MonitorPage::sendDataRequested, this, [this](const QByteArray& data) {
+#ifdef COMMUNICATION_ANALYZER_HAS_BLE
+        if (_monitorPage->transport() == 1)
+        {
+            _bleController->writeData(data);
+            return;
+        }
+#endif
+        _serialController->writeData(data);
+    });
     connect(_monitorPage, &MonitorPage::frameTimeoutChanged,
             _serialController, &SerialController::setFrameTimeout);
 
@@ -104,6 +136,32 @@ void MainWindow::initializeConnections()
             _rtcmPage, &RtcmPage::appendRawData);
     connect(_serialController, &SerialController::connectionStateChanged,
             _rtcmPage, &RtcmPage::setConnectionState);
+
+#ifdef COMMUNICATION_ANALYZER_HAS_BLE
+    // 连接页面 BLE 操作与 BLE 控制器事件。
+    connect(_monitorPage, &MonitorPage::bleScanRequested,
+            _bleController, &BleController::startScan);
+    connect(_monitorPage, &MonitorPage::bleOpenRequested,
+            _bleController, &BleController::openDevice);
+    connect(_monitorPage, &MonitorPage::frameTimeoutChanged,
+            _bleController, &BleController::setFrameTimeout);
+    connect(_bleController, &BleController::portsUpdated,
+            _monitorPage, &MonitorPage::updateBleDevices);
+    connect(_bleController, &BleController::scanStateChanged,
+            _monitorPage, &MonitorPage::setBleScanning);
+    connect(_bleController, &BleController::connectionStateChanged,
+            _monitorPage, &MonitorPage::setConnectionState);
+    connect(_bleController, &BleController::dataReceived,
+            _monitorPage, &MonitorPage::appendReceivedData);
+    connect(_bleController, &BleController::dataSent,
+            _monitorPage, &MonitorPage::appendSentData);
+    connect(_bleController, &BleController::errorOccurred,
+            _monitorPage, &MonitorPage::showError);
+    connect(_bleController, &BleController::rawDataReceived,
+            _rtcmPage, &RtcmPage::appendRawData);
+    connect(_bleController, &BleController::connectionStateChanged,
+            _rtcmPage, &RtcmPage::setConnectionState);
+#endif
 
     // 仅在串口监视与 RTCM3 解析页面显示串口配置工具栏。
     connect(this, &ElaWindow::navigationNodeClicked, this,

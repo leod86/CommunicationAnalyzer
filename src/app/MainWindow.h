@@ -8,6 +8,9 @@ class MonitorPage;
 class RtcmPage;
 class SerialController;
 class SettingPage;
+#ifdef COMMUNICATION_ANALYZER_HAS_BLE
+class BleController;
+#endif
 
 class MainWindow final : public ElaWindow
 {
@@ -30,6 +33,9 @@ private:
     SettingPage* _settingPage{nullptr};
     AboutPage* _aboutPage{nullptr};
     SerialController* _serialController{nullptr};
+#ifdef COMMUNICATION_ANALYZER_HAS_BLE
+    BleController* _bleController{nullptr};
+#endif
     QString _monitorPageKey;
     QString _rtcmPageKey;
     QString _settingPageKey;

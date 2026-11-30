@@ -41,7 +41,7 @@ jobs:
         with:
           version: 6.6.3
           arch: win64_msvc2019_64
-          modules: qtserialport
+          modules: qtserialport qtconnectivity
 
       - name: Install WiX Toolset v3
         shell: pwsh
@@ -53,7 +53,8 @@ jobs:
           cmake -S . -B build/release -G Ninja `
             -DCMAKE_BUILD_TYPE=Release `
             -DCOMMUNICATION_ANALYZER_RUN_AFTER_BUILD=OFF `
-            "-DQt6_DIR=$env:QT_ROOT_DIR/lib/cmake/Qt6"
+            "-DQt6_DIR=$env:QT_ROOT_DIR/lib/cmake/Qt6" `
+            -DCOMMUNICATION_ANALYZER_REQUIRE_BLE=ON
           cmake --build build/release --config Release --parallel
           cpack --config build/release/CPackConfig.cmake -G WIX -B artifact
           $installer = Get-Item artifact/CommunicationAnalyzer-x64.msi

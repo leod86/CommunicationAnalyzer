@@ -1,5 +1,7 @@
 #include "pages/MonitorPage.h"
 
+#include <QAction>
+
 #include "ElaColorDialog.h"
 #include "ElaComboBox.h"
 #include "ElaContentDialog.h"
@@ -343,6 +345,22 @@ int MonitorPage::frameTimeout() const
     bool valid = false;
     const int milliseconds = _frameTimeoutEdit->text().toInt(&valid);
     return valid ? qBound(1, milliseconds, 5000) : 20;
+}
+
+/*****************************************************
+函数名称：int MonitorPage::transport() const
+入口参数：无
+出口参数：当前传输方式编号，0为串口，1为BLE
+函数功能：向主窗口提供当前选择的传输方式
+*****************************************************/
+int MonitorPage::transport() const
+{
+    if (_transportComboBox == nullptr)
+    {
+        return 0;
+    }
+
+    return _transportComboBox->currentData().toInt();
 }
 
 /*****************************************************
@@ -794,8 +812,12 @@ ElaToolBar* MonitorPage::buildSerialToolBar()
     toolBar->setToolBarSpacing(6);
 
     _transportComboBox = new ElaComboBox(toolBar);
-    _transportComboBox->addItem(QStringLiteral("串口"));
+    _transportComboBox->addItem(QStringLiteral("串口"), 0);
+#ifdef COMMUNICATION_ANALYZER_HAS_BLE
+    _transportComboBox->addItem(QStringLiteral("BLE"), 1);
+#endif
     _transportComboBox->setFixedWidth(76);
+    _transportComboBox->setToolTip(QStringLiteral("选择串口或 BLE 传输方式"));
 
     _portComboBox = new ElaComboBox(toolBar);
     _portComboBox->setFixedWidth(140);
@@ -845,16 +867,28 @@ ElaToolBar* MonitorPage::buildSerialToolBar()
     toolBar->addWidget(leadingSpacer);
     toolBar->addWidget(_transportComboBox);
     toolBar->addWidget(_portComboBox);
-    toolBar->addWidget(_baudComboBox);
-    toolBar->addWidget(_dataBitsComboBox);
-    toolBar->addWidget(_parityComboBox);
-    toolBar->addWidget(_stopBitsComboBox);
+    // 串口专用参数需通过工具栏动作控制显隐。
+    _serialOnlyActions = {toolBar->addWidget(_baudComboBox),
+                          toolBar->addWidget(_dataBitsComboBox),
+                          toolBar->addWidget(_parityComboBox),
+                          toolBar->addWidget(_stopBitsComboBox)};
     toolBar->addSeparator();
     toolBar->addWidget(_refreshButton);
     toolBar->addWidget(_connectionButton);
 
-    connect(_refreshButton, &ElaIconButton::clicked, this, &MonitorPage::refreshPortsRequested);
+    connect(_refreshButton, &ElaIconButton::clicked, this, [this] {
+        // BLE 模式下刷新按钮改为扫描设备。
+        if (transport() == 1)
+        {
+            emit bleScanRequested();
+            return;
+        }
+
+        emit refreshPortsRequested();
+    });
     connect(_connectionButton, &ElaToggleButton::toggled, this, &MonitorPage::handleConnectionToggled);
+    connect(_transportComboBox, qOverload<int>(&QComboBox::currentIndexChanged),
+            this, &MonitorPage::handleTransportChanged);
     return toolBar;
 }
 
@@ -1746,6 +1780,12 @@ void MonitorPage::loadSettings()
 {
     QSettings settings(QStringLiteral("CommunicationAnalyzer"), QStringLiteral("CommunicationAnalyzer"));
     _preferredPortName = settings.value(QStringLiteral("hardware/port")).toString();
+    _preferredBleDeviceId = settings.value(QStringLiteral("hardware/bleDevice")).toString();
+    int storedTransport = settings.value(QStringLiteral("hardware/transport"), 0).toInt();
+#ifndef COMMUNICATION_ANALYZER_HAS_BLE
+    // 未编译 BLE 支持时回落到串口。
+    storedTransport = 0;
+#endif
 
     const QString baudRate = settings.value(QStringLiteral("hardware/baudRate"), QStringLiteral("115200")).toString();
     const int baudIndex = _baudComboBox->findText(baudRate);
@@ -1816,6 +1856,15 @@ void MonitorPage::loadSettings()
     {
         _contentSplitter->restoreState(splitterState);
     }
+
+    // 恢复传输方式并同步对应通道界面。
+    const int transportIndex = _transportComboBox->findData(storedTransport);
+    if (transportIndex >= 0)
+    {
+        const QSignalBlocker blocker(_transportComboBox);
+        _transportComboBox->setCurrentIndex(transportIndex);
+    }
+    applyTransportMode();
 }
 
 /*****************************************************
@@ -1832,6 +1881,8 @@ void MonitorPage::saveSettings()
     }
 
     QSettings settings(QStringLiteral("CommunicationAnalyzer"), QStringLiteral("CommunicationAnalyzer"));
+    settings.setValue(QStringLiteral("hardware/transport"), transport());
+    settings.setValue(QStringLiteral("hardware/bleDevice"), _preferredBleDeviceId);
     settings.setValue(QStringLiteral("hardware/port"), _preferredPortName);
     settings.setValue(QStringLiteral("hardware/baudRate"), _baudComboBox->currentText());
     settings.setValue(QStringLiteral("hardware/dataBits"), _dataBitsComboBox->currentData());
@@ -1880,11 +1931,21 @@ void MonitorPage::saveSettings()
 void MonitorPage::connectSettingsSignals()
 {
     connect(_portComboBox, qOverload<int>(&QComboBox::currentIndexChanged), this, [this](int index) {
-        if (index >= 0)
+        if (index < 0)
         {
-            _preferredPortName = _portComboBox->currentData().toString();
-            saveSettings();
+            return;
         }
+
+        // 首选设备按当前传输方式分别记录。
+        if (transport() == 1)
+        {
+            _preferredBleDeviceId = _portComboBox->currentData().toString();
+            saveSettings();
+            return;
+        }
+
+        _preferredPortName = _portComboBox->currentData().toString();
+        saveSettings();
     });
 
     const QList<ElaComboBox*> comboBoxes = {
@@ -1932,43 +1993,27 @@ void MonitorPage::connectSettingsSignals()
 函数名称：void MonitorPage::updatePorts(const QStringList& portNames, const QStringList& descriptions)
 入口参数：portNames为串口名列表，descriptions为设备描述列表
 出口参数：无
-函数功能：刷新串口选择框并保留原选择
+函数功能：缓存串口列表，串口模式下刷新选择框并保留原选择
 *****************************************************/
 void MonitorPage::updatePorts(const QStringList& portNames, const QStringList& descriptions)
 {
-    const bool previouslyHadPorts = _portComboBox->count() > 0;
-    const QString currentPort = _portComboBox->currentData().toString();
-    const QString targetPort = currentPort.isEmpty() ? _preferredPortName : currentPort;
-    const QSignalBlocker blocker(_portComboBox);
-    _portComboBox->clear();
-
-    for (int index = 0; index < portNames.size(); ++index)
+    // 串口列表与 BLE 列表分别缓存，仅在串口模式下重填选择框。
+    const bool previouslyHadPorts = !_serialPortIds.isEmpty();
+    _serialPortIds = portNames;
+    _serialPortDescriptions = descriptions;
+    if (transport() != 0)
     {
-        const QString description = index < descriptions.size() ? descriptions.at(index).trimmed() : QString();
-        const QString displayText = description.isEmpty()
-            ? portNames.at(index)
-            : QStringLiteral("%1 - %2").arg(portNames.at(index), description);
-        _portComboBox->addItem(displayText, portNames.at(index));
+        return;
     }
 
-    const int previousIndex = _portComboBox->findData(targetPort);
-    if (previousIndex >= 0)
-    {
-        _portComboBox->setCurrentIndex(previousIndex);
-    }
-
-    if (_preferredPortName.isEmpty() && _portComboBox->count() > 0)
-    {
-        _preferredPortName = _portComboBox->currentData().toString();
-        saveSettings();
-    }
-
-    _connectionButton->setEnabled(_connected || !portNames.isEmpty());
+    fillPortComboBox(_serialPortIds, _serialPortDescriptions);
+    _connectionButton->setEnabled(_connected || !_serialPortIds.isEmpty());
     if (!_connected)
     {
-        _statusText->setText(portNames.isEmpty() ? QStringLiteral("未发现可用串口") : QStringLiteral("未连接"));
+        _statusText->setText(_serialPortIds.isEmpty() ? QStringLiteral("未发现可用串口")
+                                                     : QStringLiteral("未连接"));
     }
-    if (previouslyHadPorts && portNames.isEmpty())
+    if (previouslyHadPorts && _serialPortIds.isEmpty())
     {
         ElaMessageBar::warning(ElaMessageBarType::BottomLeft,
                                QStringLiteral("串口设备"),
@@ -1976,6 +2021,163 @@ void MonitorPage::updatePorts(const QStringList& portNames, const QStringList& d
                                3000,
                                this);
     }
+}
+
+/*****************************************************
+函数名称：void MonitorPage::updateBleDevices(const QStringList& ids, const QStringList& descriptions)
+入口参数：ids为BLE设备编号列表，descriptions为设备描述列表
+出口参数：无
+函数功能：缓存BLE设备列表，仅在BLE模式下重填选择框
+*****************************************************/
+void MonitorPage::updateBleDevices(const QStringList& ids, const QStringList& descriptions)
+{
+    _bleDeviceIds = ids;
+    _bleDeviceDescriptions = descriptions;
+    if (transport() != 1)
+    {
+        return;
+    }
+
+    fillPortComboBox(_bleDeviceIds, _bleDeviceDescriptions);
+    _connectionButton->setEnabled(_connected || !_bleDeviceIds.isEmpty());
+    if (!_connected)
+    {
+        _statusText->setText(_bleDeviceIds.isEmpty() ? QStringLiteral("未发现 BLE 设备")
+                                                    : QStringLiteral("未连接"));
+    }
+}
+
+/*****************************************************
+函数名称：void MonitorPage::setBleScanning(bool scanning)
+入口参数：scanning为BLE是否正在扫描
+出口参数：无
+函数功能：扫描期间禁用刷新按钮，避免重复扫描
+*****************************************************/
+void MonitorPage::setBleScanning(bool scanning)
+{
+    _bleScanning = scanning;
+    if (transport() != 1)
+    {
+        return;
+    }
+
+    _refreshButton->setEnabled(!scanning && !_connected);
+}
+
+/*****************************************************
+函数名称：void MonitorPage::fillPortComboBox(const QStringList& ids, const QStringList& descriptions)
+入口参数：ids为设备编号列表，descriptions为设备描述列表
+出口参数：无
+函数功能：用指定列表重填端口选择框并保留当前选择或首选项
+*****************************************************/
+void MonitorPage::fillPortComboBox(const QStringList& ids, const QStringList& descriptions)
+{
+    const bool bleMode = transport() == 1;
+    const QString currentId = _portComboBox->currentData().toString();
+    const QString preferredId = bleMode ? _preferredBleDeviceId : _preferredPortName;
+    const QString targetId = currentId.isEmpty() ? preferredId : currentId;
+
+    const QSignalBlocker blocker(_portComboBox);
+    _portComboBox->clear();
+
+    for (int index = 0; index < ids.size(); ++index)
+    {
+        const QString description = index < descriptions.size() ? descriptions.at(index).trimmed() : QString();
+        // BLE 设备名称更易辨识，放在地址之前显示。
+        QString displayText = ids.at(index);
+        if (!description.isEmpty())
+        {
+            displayText = bleMode ? QStringLiteral("%1 (%2)").arg(description, ids.at(index))
+                                  : QStringLiteral("%1 - %2").arg(ids.at(index), description);
+        }
+        _portComboBox->addItem(displayText, ids.at(index));
+        _portComboBox->setItemData(index, displayText, Qt::ToolTipRole);
+    }
+
+    const int previousIndex = _portComboBox->findData(targetId);
+    if (previousIndex >= 0)
+    {
+        _portComboBox->setCurrentIndex(previousIndex);
+    }
+
+    if (preferredId.isEmpty() && _portComboBox->count() > 0)
+    {
+        const QString firstId = _portComboBox->currentData().toString();
+        if (bleMode)
+        {
+            _preferredBleDeviceId = firstId;
+        }
+        else
+        {
+            _preferredPortName = firstId;
+        }
+        saveSettings();
+    }
+}
+
+/*****************************************************
+函数名称：void MonitorPage::applyTransportMode()
+入口参数：无
+出口参数：无
+函数功能：按当前传输方式切换串口参数可见性并重填端口列表
+*****************************************************/
+void MonitorPage::applyTransportMode()
+{
+    const bool bleMode = transport() == 1;
+
+    // BLE 模式隐藏串口专用参数。
+    for (QAction* action : _serialOnlyActions)
+    {
+        action->setVisible(!bleMode);
+    }
+    _refreshButton->setToolTip(bleMode ? QStringLiteral("扫描 BLE 设备")
+                                       : QStringLiteral("刷新串口列表"));
+    _refreshButton->setEnabled(!(bleMode && _bleScanning) && !_connected);
+
+    // 切换通道时清空旧列表，再按目标通道的缓存与首选项重填。
+    {
+        const QSignalBlocker blocker(_portComboBox);
+        _portComboBox->clear();
+    }
+    fillPortComboBox(bleMode ? _bleDeviceIds : _serialPortIds,
+                     bleMode ? _bleDeviceDescriptions : _serialPortDescriptions);
+
+    const bool hasDevices = _portComboBox->count() > 0;
+    _connectionButton->setEnabled(_connected || hasDevices);
+    _connectionButton->setText(_connected ? QStringLiteral("已连接") : QStringLiteral("连接"));
+    if (!_connected)
+    {
+        if (bleMode)
+        {
+            _statusText->setText(hasDevices ? QStringLiteral("未连接")
+                                            : QStringLiteral("未发现 BLE 设备"));
+        }
+        else
+        {
+            _statusText->setText(hasDevices ? QStringLiteral("未连接")
+                                            : QStringLiteral("未发现可用串口"));
+        }
+    }
+
+    // 切到 BLE 且列表为空时自动扫描一次。
+    if (bleMode && _bleDeviceIds.isEmpty() && !_bleScanning)
+    {
+        emit bleScanRequested();
+    }
+}
+
+/*****************************************************
+函数名称：void MonitorPage::handleTransportChanged(int index)
+入口参数：index为传输方式下拉框序号
+出口参数：无
+函数功能：传输方式变化后刷新界面并保存选择
+*****************************************************/
+void MonitorPage::handleTransportChanged(int index)
+{
+    Q_UNUSED(index);
+    applyTransportMode();
+    emit transportChanged(transport());
+    saveSettings();
 }
 
 /*****************************************************
@@ -2090,7 +2292,19 @@ void MonitorPage::handleConnectionToggled(bool checked)
 
     if (_portComboBox->count() == 0)
     {
-        showError(QStringLiteral("没有可用串口"));
+        showError(transport() == 1 ? QStringLiteral("没有可用 BLE 设备") : QStringLiteral("没有可用串口"));
+        return;
+    }
+
+    // BLE 模式按设备编号请求连接。
+    if (transport() == 1)
+    {
+        ElaMessageBar::information(ElaMessageBarType::BottomLeft,
+                                   QStringLiteral("BLE 连接"),
+                                   QStringLiteral("正在连接 %1").arg(_portComboBox->currentData().toString()),
+                                   1800,
+                                   this);
+        emit bleOpenRequested(_portComboBox->currentData().toString());
         return;
     }
 
@@ -3074,5 +3288,6 @@ void MonitorPage::setHardwareControlsEnabled(bool enabled)
     _dataBitsComboBox->setEnabled(enabled);
     _parityComboBox->setEnabled(enabled);
     _stopBitsComboBox->setEnabled(enabled);
-    _refreshButton->setEnabled(enabled);
+    // BLE 扫描期间同样禁用刷新按钮。
+    _refreshButton->setEnabled(enabled && !(transport() == 1 && _bleScanning));
 }
