@@ -521,7 +521,7 @@ bool BleController::applyKnownCharacteristics()
         const QBluetoothUuid uuid = characteristic.uuid();
         if (!notifyCharacteristic.isValid() && uuid == notifyUuid)
         {
-            const QLowEnergyCharacteristic::Properties properties = characteristic.properties();
+            const QLowEnergyCharacteristic::PropertyTypes properties = characteristic.properties();
             if (properties.testFlag(QLowEnergyCharacteristic::Notify)
                 || properties.testFlag(QLowEnergyCharacteristic::Indicate))
             {
@@ -530,7 +530,7 @@ bool BleController::applyKnownCharacteristics()
         }
         if (!writeCharacteristic.isValid() && uuid == writeUuid)
         {
-            const QLowEnergyCharacteristic::Properties properties = characteristic.properties();
+            const QLowEnergyCharacteristic::PropertyTypes properties = characteristic.properties();
             if (properties.testFlag(QLowEnergyCharacteristic::Write)
                 || properties.testFlag(QLowEnergyCharacteristic::WriteNoResponse))
             {
@@ -560,7 +560,7 @@ bool BleController::applyGenericCharacteristics()
     QLowEnergyCharacteristic writeCharacteristic;
     for (const QLowEnergyCharacteristic& characteristic : _service->characteristics())
     {
-        const QLowEnergyCharacteristic::Properties properties = characteristic.properties();
+        const QLowEnergyCharacteristic::PropertyTypes properties = characteristic.properties();
         if (!notifyCharacteristic.isValid()
             && (properties.testFlag(QLowEnergyCharacteristic::Notify)
                 || properties.testFlag(QLowEnergyCharacteristic::Indicate)))
