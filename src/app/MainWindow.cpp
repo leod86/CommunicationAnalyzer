@@ -38,12 +38,9 @@ MainWindow::MainWindow(QWidget* parent)
     _serialController->refreshPorts();
 
 #ifdef COMMUNICATION_ANALYZER_HAS_BLE
-    // 同步断帧时间到 BLE 控制器，并在恢复为 BLE 通道时开始扫描。
+    // 同步断帧时间到 BLE 控制器，并在恢复为 BLE 通道时开启自动扫描。
     _bleController->setFrameTimeout(_monitorPage->frameTimeout());
-    if (_monitorPage->transport() == 1)
-    {
-        _bleController->startScan();
-    }
+    _bleController->setAutoScan(_monitorPage->transport() == 1);
 #endif
 }
 /*****************************************************
@@ -161,6 +158,19 @@ void MainWindow::initializeConnections()
             _rtcmPage, &RtcmPage::appendRawData);
     connect(_bleController, &BleController::connectionStateChanged,
             _rtcmPage, &RtcmPage::setConnectionState);
+
+    // 传输方式切换时开关 BLE 持续扫描。
+    connect(_monitorPage, &MonitorPage::transportChanged, this, [this](int transport) {
+        _bleController->setAutoScan(transport == 1);
+    });
+
+    // 特征面板选择结果转发到 BLE 控制器，并同步最新特征列表。
+    connect(_monitorPage, &MonitorPage::bleRxToggled,
+            _bleController, &BleController::setRxEnabled);
+    connect(_monitorPage, &MonitorPage::bleTxSelected,
+            _bleController, &BleController::setTxCharacteristic);
+    connect(_bleController, &BleController::gattUpdated,
+            _monitorPage, &MonitorPage::updateBleCharacteristics);
 #endif
 
     // 仅在串口监视与 RTCM3 解析页面显示串口配置工具栏。

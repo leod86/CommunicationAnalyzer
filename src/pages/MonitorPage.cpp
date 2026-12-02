@@ -17,10 +17,12 @@
 #include "ElaToolBar.h"
 #include "ElaToggleButton.h"
 #include "ElaToolButton.h"
+#include "widgets/BleCharacteristicPanel.h"
 #include "widgets/ColorSwatchButton.h"
 #include "widgets/TrafficTextEdit.h"
 
 #include <algorithm>
+#include <QAbstractItemView>
 #include <QDir>
 #include <QFile>
 #include <QFileDialog>
@@ -858,6 +860,11 @@ ElaToolBar* MonitorPage::buildSerialToolBar()
     _refreshButton = new ElaIconButton(ElaIconType::ArrowsRotate, 17, 34, 32, toolBar);
     _refreshButton->setToolTip(QStringLiteral("刷新串口列表"));
 
+    // BLE 特征面板按钮，仅在 BLE 模式且已连接时可用。
+    _bleCharacteristicButton = new ElaIconButton(ElaIconType::ListTree, 16, 32, 32, toolBar);
+    _bleCharacteristicButton->setToolTip(QStringLiteral("BLE 特征 Rx/Tx"));
+    _bleCharacteristicButton->setEnabled(false);
+
     _connectionButton = new ElaToggleButton(QStringLiteral("连接"), toolBar);
     _connectionButton->setFixedSize(80, 32);
     _connectionButton->setEnabled(false);
@@ -874,6 +881,8 @@ ElaToolBar* MonitorPage::buildSerialToolBar()
                           toolBar->addWidget(_stopBitsComboBox)};
     toolBar->addSeparator();
     toolBar->addWidget(_refreshButton);
+    _bleCharacteristicAction = toolBar->addWidget(_bleCharacteristicButton);
+    _bleCharacteristicAction->setVisible(false);
     toolBar->addWidget(_connectionButton);
 
     connect(_refreshButton, &ElaIconButton::clicked, this, [this] {
@@ -887,8 +896,24 @@ ElaToolBar* MonitorPage::buildSerialToolBar()
         emit refreshPortsRequested();
     });
     connect(_connectionButton, &ElaToggleButton::toggled, this, &MonitorPage::handleConnectionToggled);
+    connect(_bleCharacteristicButton, &ElaIconButton::clicked,
+            this, &MonitorPage::showBleCharacteristicPanel);
     connect(_transportComboBox, qOverload<int>(&QComboBox::currentIndexChanged),
             this, &MonitorPage::handleTransportChanged);
+
+    // BLE 设备下拉列表关闭后再应用挂起的列表刷新，避免列表跳动。
+    _bleRefreshTimer = new QTimer(this);
+    _bleRefreshTimer->setInterval(200);
+    connect(_bleRefreshTimer, &QTimer::timeout, this, [this] {
+        if (!_bleRefreshPending || _portComboBox->view()->isVisible())
+        {
+            return;
+        }
+
+        _bleRefreshPending = false;
+        _bleRefreshTimer->stop();
+        fillPortComboBox(_bleDeviceIds, _bleDeviceDescriptions);
+    });
     return toolBar;
 }
 
@@ -2056,12 +2081,16 @@ void MonitorPage::updateBleDevices(const QStringList& ids, const QStringList& de
 void MonitorPage::setBleScanning(bool scanning)
 {
     _bleScanning = scanning;
-    if (transport() != 1)
+    if (transport() != 1 || _connected)
     {
         return;
     }
 
-    _refreshButton->setEnabled(!scanning && !_connected);
+    // 扫描中且无设备时给出提示，刷新按钮不禁用。
+    if (scanning && _bleDeviceIds.isEmpty())
+    {
+        _statusText->setText(QStringLiteral("正在扫描 BLE 设备"));
+    }
 }
 
 /*****************************************************
@@ -2073,6 +2102,17 @@ void MonitorPage::setBleScanning(bool scanning)
 void MonitorPage::fillPortComboBox(const QStringList& ids, const QStringList& descriptions)
 {
     const bool bleMode = transport() == 1;
+    // 下拉列表展开期间不重填，避免当前选择跳动。
+    if (bleMode && _portComboBox->view()->isVisible())
+    {
+        _bleRefreshPending = true;
+        if (_bleRefreshTimer)
+        {
+            _bleRefreshTimer->start();
+        }
+        return;
+    }
+
     const QString currentId = _portComboBox->currentData().toString();
     const QString preferredId = bleMode ? _preferredBleDeviceId : _preferredPortName;
     const QString targetId = currentId.isEmpty() ? preferredId : currentId;
@@ -2083,15 +2123,16 @@ void MonitorPage::fillPortComboBox(const QStringList& ids, const QStringList& de
     for (int index = 0; index < ids.size(); ++index)
     {
         const QString description = index < descriptions.size() ? descriptions.at(index).trimmed() : QString();
-        // BLE 设备名称更易辨识，放在地址之前显示。
+        // BLE 描述已包含名称与信号强度，不再拼接设备编号。
         QString displayText = ids.at(index);
         if (!description.isEmpty())
         {
-            displayText = bleMode ? QStringLiteral("%1 (%2)").arg(description, ids.at(index))
+            displayText = bleMode ? description
                                   : QStringLiteral("%1 - %2").arg(ids.at(index), description);
         }
+        const QString toolTip = bleMode ? ids.at(index) : displayText;
         _portComboBox->addItem(displayText, ids.at(index));
-        _portComboBox->setItemData(index, displayText, Qt::ToolTipRole);
+        _portComboBox->setItemData(index, toolTip, Qt::ToolTipRole);
     }
 
     const int previousIndex = _portComboBox->findData(targetId);
@@ -2130,9 +2171,21 @@ void MonitorPage::applyTransportMode()
     {
         action->setVisible(!bleMode);
     }
-    _refreshButton->setToolTip(bleMode ? QStringLiteral("扫描 BLE 设备")
+    // BLE 设备名称较长，使用更宽的显示区域与弹出列表。
+    _portComboBox->setFixedWidth(bleMode ? 240 : 140);
+    _portComboBox->view()->setMinimumWidth(bleMode ? 360 : 0);
+    _refreshButton->setToolTip(bleMode ? QStringLiteral("清空并重新扫描 BLE 设备")
                                        : QStringLiteral("刷新串口列表"));
-    _refreshButton->setEnabled(!(bleMode && _bleScanning) && !_connected);
+    _refreshButton->setEnabled(!_connected);
+    if (_bleCharacteristicAction)
+    {
+        _bleCharacteristicAction->setVisible(bleMode);
+    }
+    _bleCharacteristicButton->setEnabled(_connected && bleMode);
+    if (!bleMode && _bleCharacteristicPanel)
+    {
+        _bleCharacteristicPanel->hide();
+    }
 
     // 切换通道时清空旧列表，再按目标通道的缓存与首选项重填。
     {
@@ -2158,11 +2211,74 @@ void MonitorPage::applyTransportMode()
                                             : QStringLiteral("未发现可用串口"));
         }
     }
+}
 
-    // 切到 BLE 且列表为空时自动扫描一次。
-    if (bleMode && _bleDeviceIds.isEmpty() && !_bleScanning)
+/*****************************************************
+函数名称：void MonitorPage::showBleCharacteristicPanel()
+入口参数：无
+出口参数：无
+函数功能：在 BLE 特征按钮下方弹出 Rx/Tx 选择面板
+*****************************************************/
+void MonitorPage::showBleCharacteristicPanel()
+{
+    if (_bleCharacteristicButton == nullptr || !_bleCharacteristicButton->isEnabled())
     {
-        emit bleScanRequested();
+        return;
+    }
+
+    if (_bleCharacteristicPanel == nullptr)
+    {
+        _bleCharacteristicPanel = new BleCharacteristicPanel(this);
+        connect(_bleCharacteristicPanel, &BleCharacteristicPanel::rxToggled,
+                this, &MonitorPage::bleRxToggled);
+        connect(_bleCharacteristicPanel, &BleCharacteristicPanel::txSelected,
+                this, &MonitorPage::bleTxSelected);
+    }
+
+    _bleCharacteristicPanel->setCharacteristics(_bleCharacteristics);
+    _bleCharacteristicPanel->adjustSize();
+    _bleCharacteristicPanel->move(
+        _bleCharacteristicButton->mapToGlobal(QPoint(0, _bleCharacteristicButton->height() + 4)));
+    _bleCharacteristicPanel->show();
+}
+
+/*****************************************************
+函数名称：void MonitorPage::updateBleCharacteristics(const QList<BleCharacteristicInfo>& characteristics)
+入口参数：characteristics为当前可用特征列表
+出口参数：无
+函数功能：刷新特征面板，并在未自动识别收发特征时准备自动弹出
+*****************************************************/
+void MonitorPage::updateBleCharacteristics(const QList<BleCharacteristicInfo>& characteristics)
+{
+    _bleCharacteristics = characteristics;
+    if (_bleCharacteristicPanel)
+    {
+        _bleCharacteristicPanel->setCharacteristics(_bleCharacteristics);
+    }
+
+    if (characteristics.isEmpty())
+    {
+        _blePanelAutoShowPending = false;
+        if (_bleCharacteristicPanel)
+        {
+            _bleCharacteristicPanel->hide();
+        }
+        return;
+    }
+
+    // 没有任何特征处于收发状态时，连接成功后自动弹出面板。
+    bool hasRx = false;
+    bool hasTx = false;
+    for (const BleCharacteristicInfo& info : characteristics)
+    {
+        hasRx = hasRx || info.rxEnabled;
+        hasTx = hasTx || info.txSelected;
+    }
+    _blePanelAutoShowPending = !hasRx && !hasTx;
+    if (_blePanelAutoShowPending && _connected && transport() == 1)
+    {
+        _blePanelAutoShowPending = false;
+        showBleCharacteristicPanel();
     }
 }
 
@@ -2211,6 +2327,18 @@ void MonitorPage::setConnectionState(bool connected, const QString& description)
         updateQuickSendItemState(index);
     }
     _statusText->setText(connected ? QStringLiteral("已连接：%1").arg(description) : description);
+    if (!connected)
+    {
+        // 断开后清空 BLE 特征面板与待弹出标记。
+        _blePanelAutoShowPending = false;
+        updateBleCharacteristics(QList<BleCharacteristicInfo>());
+    }
+    else if (_blePanelAutoShowPending && transport() == 1)
+    {
+        // 未自动识别收发特征时连接成功后自动弹出面板。
+        _blePanelAutoShowPending = false;
+        showBleCharacteristicPanel();
+    }
     if (connected && !wasConnected)
     {
         ElaMessageBar::success(ElaMessageBarType::BottomLeft,
@@ -3288,6 +3416,7 @@ void MonitorPage::setHardwareControlsEnabled(bool enabled)
     _dataBitsComboBox->setEnabled(enabled);
     _parityComboBox->setEnabled(enabled);
     _stopBitsComboBox->setEnabled(enabled);
-    // BLE 扫描期间同样禁用刷新按钮。
-    _refreshButton->setEnabled(enabled && !(transport() == 1 && _bleScanning));
+    // BLE 特征面板按钮仅在 BLE 模式且连接后可用。
+    _bleCharacteristicButton->setEnabled(enabled && transport() == 1);
+    _refreshButton->setEnabled(enabled);
 }

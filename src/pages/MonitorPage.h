@@ -8,7 +8,9 @@
 #include <QStringDecoder>
 #include <QStringList>
 #include "ElaScrollPage.h"
+#include "communication/BleTypes.h"
 
+class BleCharacteristicPanel;
 class ElaComboBox;
 class ElaIconButton;
 class ElaLineEdit;
@@ -64,6 +66,10 @@ signals:
     void bleScanRequested();
     // 请求连接指定编号的 BLE 设备。
     void bleOpenRequested(const QString& id);
+    // 通知用户切换了某个特征的接收状态。
+    void bleRxToggled(const QString& serviceUuid, const QString& uuid, bool enabled);
+    // 通知用户选择了发送特征。
+    void bleTxSelected(const QString& serviceUuid, const QString& uuid);
 
 public slots:
     // 更新页面中的串口列表和设备描述。
@@ -72,6 +78,8 @@ public slots:
     void updateBleDevices(const QStringList& ids, const QStringList& descriptions);
     // 更新 BLE 扫描状态。
     void setBleScanning(bool scanning);
+    // 更新可用 BLE 特征列表。
+    void updateBleCharacteristics(const QList<BleCharacteristicInfo>& characteristics);
     // 更新串口连接状态。
     void setConnectionState(bool connected, const QString& description);
     // 追加串口接收数据。
@@ -238,6 +246,8 @@ private:
     void applyTransportMode();
     // 用指定列表重填端口选择框并保留原选择或首选项。
     void fillPortComboBox(const QStringList& ids, const QStringList& descriptions);
+    // 在 BLE 特征按钮下方弹出 Rx/Tx 选择面板。
+    void showBleCharacteristicPanel();
     // 将接收窗口滚动到指定搜索结果对应的文档块。
     void locateTrafficSearchResult(int blockId);
 
@@ -250,6 +260,10 @@ private:
     ElaLineEdit* _frameTimeoutEdit{nullptr};
     ElaToolBar* _serialToolBar{nullptr};
     ElaIconButton* _refreshButton{nullptr};
+    ElaIconButton* _bleCharacteristicButton{nullptr};
+    QAction* _bleCharacteristicAction{nullptr};
+    BleCharacteristicPanel* _bleCharacteristicPanel{nullptr};
+    QTimer* _bleRefreshTimer{nullptr};
     ElaToggleButton* _connectionButton{nullptr};
     ElaComboBox* _dataFormatComboBox{nullptr};
     TrafficTextEdit* _trafficView{nullptr};
@@ -301,10 +315,13 @@ private:
     QStringList _serialPortDescriptions;
     QStringList _bleDeviceIds;
     QStringList _bleDeviceDescriptions;
+    QList<BleCharacteristicInfo> _bleCharacteristics;
     QString _trafficSearchQuery;
     int _nextTrafficSearchBlockId{0};
     bool _connected{false};
     bool _bleScanning{false};
+    bool _bleRefreshPending{false};
+    bool _blePanelAutoShowPending{false};
     quint64 _rxBytes{0};
     quint64 _txBytes{0};
     quint64 _lastRxBytes{0};

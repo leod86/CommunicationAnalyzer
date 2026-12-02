@@ -64,6 +64,7 @@ qt_add_executable(CommunicationAnalyzer
     src/app/MainWindow.h
     src/pages/AboutPage.cpp
     src/pages/AboutPage.h
+    src/communication/BleTypes.h
     src/communication/SerialController.cpp
     src/communication/SerialController.h
     src/pages/MonitorPage.cpp
@@ -76,6 +77,8 @@ qt_add_executable(CommunicationAnalyzer
     src/protocol/Rtcm3Parser.h
     src/update/UpdateManager.cpp
     src/update/UpdateManager.h
+    src/widgets/BleCharacteristicPanel.cpp
+    src/widgets/BleCharacteristicPanel.h
     src/widgets/ColorSwatchButton.cpp
     src/widgets/ColorSwatchButton.h
     src/widgets/ComboBoxWheelGuard.cpp
