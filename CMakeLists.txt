@@ -43,48 +43,26 @@ if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
     set(CMAKE_INSTALL_PREFIX "${CMAKE_SOURCE_DIR}/Install" CACHE PATH "Install path" FORCE)
 endif()
 
-find_package(QT NAMES Qt6 REQUIRED COMPONENTS Network Widgets SerialPort)
-find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Network Widgets SerialPort)
+find_package(QT NAMES Qt6 REQUIRED COMPONENTS Network SerialPort Qml Quick QuickControls2)
+find_package(Qt${QT_VERSION_MAJOR} REQUIRED COMPONENTS Network SerialPort Qml Quick QuickControls2)
 # BLE channel is optional: Qt Bluetooth on Windows is only available for MSVC kits.
 find_package(Qt${QT_VERSION_MAJOR} QUIET OPTIONAL_COMPONENTS Bluetooth)
+qt_policy(SET QTP0001 NEW)
 if(NOT TARGET Qt${QT_VERSION_MAJOR}::Bluetooth AND COMMUNICATION_ANALYZER_REQUIRE_BLE)
     message(FATAL_ERROR "Qt Bluetooth module not found, but COMMUNICATION_ANALYZER_REQUIRE_BLE is ON")
 endif()
 
-# Build only the Ela component library and skip its example application.
-add_subdirectory(
-    third_party/ElaWidgetTools/ElaWidgetTools
-    ${CMAKE_BINARY_DIR}/ElaWidgetTools
-    EXCLUDE_FROM_ALL
-)
-
 qt_add_executable(CommunicationAnalyzer
     src/main.cpp
-    src/app/MainWindow.cpp
-    src/app/MainWindow.h
-    src/pages/AboutPage.cpp
-    src/pages/AboutPage.h
     src/communication/BleTypes.h
     src/communication/SerialController.cpp
     src/communication/SerialController.h
-    src/pages/MonitorPage.cpp
-    src/pages/MonitorPage.h
-    src/pages/SettingPage.cpp
-    src/pages/SettingPage.h
-    src/pages/RtcmPage.cpp
-    src/pages/RtcmPage.h
+    src/platform/SystemTheme.cpp
+    src/platform/SystemTheme.h
+    src/platform/WindowFrame.cpp
+    src/platform/WindowFrame.h
     src/protocol/Rtcm3Parser.cpp
     src/protocol/Rtcm3Parser.h
-    src/update/UpdateManager.cpp
-    src/update/UpdateManager.h
-    src/widgets/BleCharacteristicPanel.cpp
-    src/widgets/BleCharacteristicPanel.h
-    src/widgets/ColorSwatchButton.cpp
-    src/widgets/ColorSwatchButton.h
-    src/widgets/ComboBoxWheelGuard.cpp
-    src/widgets/ComboBoxWheelGuard.h
-    src/widgets/TrafficTextEdit.cpp
-    src/widgets/TrafficTextEdit.h
 )
 
 target_include_directories(CommunicationAnalyzer PRIVATE src)
@@ -102,17 +80,101 @@ else()
 endif()
 
 target_link_libraries(CommunicationAnalyzer PRIVATE
-    Ela::WidgetTools
     Qt${QT_VERSION_MAJOR}::Network
-    Qt${QT_VERSION_MAJOR}::Widgets
     Qt${QT_VERSION_MAJOR}::SerialPort
+    Qt${QT_VERSION_MAJOR}::Qml
+    Qt${QT_VERSION_MAJOR}::Quick
+    Qt${QT_VERSION_MAJOR}::QuickControls2
 )
+
+if(WIN32)
+    target_link_libraries(CommunicationAnalyzer PRIVATE dwmapi)
+endif()
 
 target_compile_definitions(CommunicationAnalyzer PRIVATE
     COMMUNICATION_ANALYZER_UPDATE_REPOSITORY="${COMMUNICATION_ANALYZER_UPDATE_REPOSITORY}"
     COMMUNICATION_ANALYZER_UPDATE_MIRROR="${COMMUNICATION_ANALYZER_UPDATE_MIRROR}"
     COMMUNICATION_ANALYZER_VERSION="${COMMUNICATION_ANALYZER_VERSION}"
 )
+
+set(APP_QML_FILES
+    src/qml/Main.qml
+    src/qml/Theme.qml
+    src/qml/Icons.qml
+    src/qml/controls/BleCharacteristicPopup.qml
+    src/qml/controls/CaptionButton.qml
+    src/qml/controls/Card.qml
+    src/qml/controls/CheckBox.qml
+    src/qml/controls/ChoiceBox.qml
+    src/qml/controls/ConnectionBar.qml
+    src/qml/controls/DataTable.qml
+    src/qml/controls/DialogBox.qml
+    src/qml/controls/FlatButton.qml
+    src/qml/controls/HoverTip.qml
+    src/qml/controls/IconButton.qml
+    src/qml/controls/InfoBar.qml
+    src/qml/controls/InputBox.qml
+    src/qml/controls/NavItem.qml
+    src/qml/controls/NavRail.qml
+    src/qml/controls/ProtocolPanel.qml
+    src/qml/controls/Segmented.qml
+    src/qml/controls/SettingRow.qml
+    src/qml/controls/MultiSendPanel.qml
+    src/qml/controls/SingleSendPanel.qml
+    src/qml/controls/ThinScrollBar.qml
+    src/qml/controls/TitleBar.qml
+    src/qml/controls/ToggleSwitch.qml
+    src/qml/controls/ToolToggle.qml
+    src/qml/controls/TrafficSearchPanel.qml
+    src/qml/controls/TrafficView.qml
+    src/qml/controls/UpdateDialogs.qml
+    src/qml/pages/AboutPage.qml
+    src/qml/pages/MonitorPage.qml
+    src/qml/pages/RtcmPage.qml
+    src/qml/pages/SettingsPage.qml
+)
+# 去掉 src/qml/ 前缀，使 QML 文件在模块资源中按 Main.qml、controls/xxx.qml 存放。
+foreach(qml_file IN LISTS APP_QML_FILES)
+    string(REPLACE "src/qml/" "" qml_alias "${qml_file}")
+    set_source_files_properties(${qml_file} PROPERTIES QT_RESOURCE_ALIAS "${qml_alias}")
+endforeach()
+
+# QML 单例必须在 qt_add_qml_module 处理 QML_FILES 之前声明，qmldir 才会带上 singleton 标记。
+set_source_files_properties(
+    src/qml/Theme.qml
+    src/qml/Icons.qml
+    PROPERTIES QT_QML_SINGLETON_TYPE TRUE
+)
+
+qt_add_qml_module(CommunicationAnalyzer
+    URI App
+    VERSION 1.0
+    # 生成的 qmltypes 需要导入 QtQuick，才能解析 QColor/QQuickItem/QQuickWindow 等类型。
+    IMPORTS QtQuick
+    QtQuick.Controls
+    QML_FILES ${APP_QML_FILES}
+    SOURCES
+        src/platform/SystemTheme.cpp
+        src/platform/SystemTheme.h
+        src/platform/WindowFrame.cpp
+        src/platform/WindowFrame.h
+        src/update/UpdateManager.cpp
+        src/update/UpdateManager.h
+        src/viewmodels/ConnectionController.cpp
+        src/viewmodels/ConnectionController.h
+        src/viewmodels/ProtocolController.cpp
+        src/viewmodels/ProtocolController.h
+        src/viewmodels/RtcmController.cpp
+        src/viewmodels/RtcmController.h
+        src/viewmodels/TrafficController.cpp
+        src/viewmodels/TrafficController.h
+        src/viewmodels/TransmitController.cpp
+        src/viewmodels/TransmitController.h
+)
+
+
+# qmltyperegistrar 生成的注册代码按头文件名包含 platform、update 与 viewmodels 目录下的类型头文件。
+target_include_directories(CommunicationAnalyzer PRIVATE src/platform src/update src/viewmodels)
 
 set_target_properties(CommunicationAnalyzer PROPERTIES
     WIN32_EXECUTABLE TRUE
@@ -121,10 +183,6 @@ set_target_properties(CommunicationAnalyzer PROPERTIES
 
 install(TARGETS CommunicationAnalyzer
     RUNTIME DESTINATION CommunicationAnalyzer
-)
-
-install(FILES $<TARGET_FILE:ElaWidgetTools>
-    DESTINATION CommunicationAnalyzer
 )
 
 install(FILES cmake/InstallUpdate.ps1
@@ -143,6 +201,7 @@ if(WIN32)
                 --compiler-runtime
                 --no-system-d3d-compiler
                 --no-opengl-sw
+                --qmldir \"${CMAKE_SOURCE_DIR}/src/qml\"
                 \"\${CMAKE_INSTALL_PREFIX}/CommunicationAnalyzer/$<TARGET_FILE_NAME:CommunicationAnalyzer>\"
             RESULT_VARIABLE DEPLOY_RESULT
         )
@@ -161,7 +220,6 @@ if(WIN32 AND COMMUNICATION_ANALYZER_RUN_AFTER_BUILD)
             -File "${CMAKE_SOURCE_DIR}/cmake/RunAfterBuild.ps1"
             -Executable "$<TARGET_FILE:CommunicationAnalyzer>"
             -QtBinDir "${QT_BIN_DIR}"
-            -ElaBinDir "$<TARGET_FILE_DIR:ElaWidgetTools>"
         COMMENT "Launching CommunicationAnalyzer after successful build"
         VERBATIM
     )

@@ -3,10 +3,7 @@ param(
     [string]$Executable,
 
     [Parameter(Mandatory = $true)]
-    [string]$QtBinDir,
-
-    [Parameter(Mandatory = $true)]
-    [string]$ElaBinDir
+    [string]$QtBinDir
 )
 
 if (-not (Test-Path -LiteralPath $Executable -PathType Leaf)) {
@@ -14,6 +11,6 @@ if (-not (Test-Path -LiteralPath $Executable -PathType Leaf)) {
 }
 
 $executableDirectory = Split-Path -Parent $Executable
-$env:Path = "$executableDirectory;$ElaBinDir;$QtBinDir;$env:Path"
+$env:Path = "$executableDirectory;$QtBinDir;$env:Path"
 
 Start-Process -FilePath $Executable -WorkingDirectory $executableDirectory
