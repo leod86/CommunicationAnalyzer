@@ -4,8 +4,8 @@
 
 ## 环境
 
-- Qt 6.6.3 MinGW 64-bit
-- MinGW 11.2.0
+- Qt 6.6.3 MSVC 2019 64-bit（`msvc2019_64`），附加模块 Qt Serial Port、Qt Connectivity（BLE 需要 Qt Bluetooth，Windows 上只有 MSVC 套件提供）
+- Visual Studio 2022 生成工具（MSVC v143）
 - CMake 3.21+
 - Ninja
 
@@ -23,7 +23,7 @@ git clone <repository-url>
 2. `CMake: Build`
 3. `CMake: Build Target` -> `install`
 
-命令行方式：
+命令行方式（在 x64 Native Tools 命令提示符中，或先执行 `vcvars64.bat`）：
 
 ```powershell
 cmake -S . -B build/Release -G Ninja -DCMAKE_BUILD_TYPE=Release

@@ -25,6 +25,9 @@
 #include <iterator>
 
 #ifdef Q_OS_WIN
+#ifndef NOMINMAX
+#define NOMINMAX // MSVC 下避免 windows.h 的 min/max 宏与 std::min/max 冲突
+#endif
 #include <windows.h>
 #include <psapi.h>
 #endif

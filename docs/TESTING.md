@@ -4,10 +4,10 @@
 
 ## 构建
 
-```powershell
-cmake -S . -B build/Stress -G Ninja -DCMAKE_BUILD_TYPE=Release `
-      -DCOMMUNICATION_ANALYZER_STRESS=ON -DCOMMUNICATION_ANALYZER_RUN_AFTER_BUILD=OFF `
-      -DCMAKE_PREFIX_PATH=C:/Users/51385/Qt/6.6.3/mingw_64
+在已加载 MSVC 环境（`vcvars64.bat`）的命令行中：
+
+```bat
+cmake -S . -B build/Stress -G Ninja -DCMAKE_BUILD_TYPE=Release -DCOMMUNICATION_ANALYZER_STRESS=ON -DCOMMUNICATION_ANALYZER_RUN_AFTER_BUILD=OFF -DCMAKE_PREFIX_PATH=C:/Users/51385/Qt/6.6.3/msvc2019_64
 cmake --build build/Stress
 ```
 
@@ -55,7 +55,9 @@ $env:QML_IMPORT_PATH = "$PWD\build\Stress\qml"
 - soak：后 20% 时间的平均私有内存与 20%~40% 区间相比，同时增长超过 15% 和 30 MB 判为失败。
   各项上限（记录 10000 条/32 MB、文档 20000 块/4M 字符、RTCM 列表）要运行约 10 分钟才填满，soak 至少跑 30 分钟才有判定意义。
 
-## 最近结果（Qt 6.6.3 MinGW，Release）
+## 最近结果（Qt 6.6.3，Release）
+
+MSVC 构建，all 每阶段 20 秒：全部 PASS，最大延迟 ≤ 202 ms，警告 0 条。下表与 soak 为此前 MinGW 构建的结果。
 
 | 阶段 | 时长 s | 注入 MB | 峰值私有 MB | 结束私有 MB | P99 延迟 ms |
 |---|---|---|---|---|---|
