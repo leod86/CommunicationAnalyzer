@@ -554,6 +554,8 @@ void UpdateManager::startInstallerDownload()
 
     QNetworkRequest request = createRequest(_installerUrl);
     request.setTransferTimeout(kInstallerTransferTimeoutMs);
+    // Qt 6.6 的 HTTP/2 下载大文件时会在接近结束处流控停滞（只剩涓流数据，传输超时也不触发），安装包改用 HTTP/1.1。
+    request.setAttribute(QNetworkRequest::Http2AllowedAttribute, false);
     if (_resumeOffset > 0)
     {
         request.setRawHeader("Range", QByteArrayLiteral("bytes=")
