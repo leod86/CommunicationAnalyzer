@@ -1,6 +1,6 @@
 # CommunicationAnalyzer
 
-基于 Qt 6.6.3、Qt Serial Port 和 ElaWidgetTools 的通讯分析工具。
+基于 Qt 6.6.3、Qt Quick（QML）和 Qt Serial Port 的通讯分析工具，界面为自绘 Fluent 风格，支持浅色/深色与 Windows 11 Mica 背景。
 
 ## 环境
 
@@ -8,18 +8,11 @@
 - MinGW 11.2.0
 - CMake 3.21+
 - Ninja
-- VS Code Profile：`ElaWidgetTools Qt 6.6.3`
 
 ## 获取源码
 
 ```powershell
-git clone --recursive <repository-url>
-```
-
-已有仓库补全子模块：
-
-```powershell
-git submodule update --init --recursive
+git clone <repository-url>
 ```
 
 ## 编译
@@ -50,4 +43,4 @@ cmake -S . -B build/Release -DCOMMUNICATION_ANALYZER_RUN_AFTER_BUILD=OFF
 Install/CommunicationAnalyzer/CommunicationAnalyzer.exe
 ```
 
-项目不使用 Qt Designer `.ui` 文件，也不对 Ela 控件应用 QSS。
+界面全部由 `src/qml/` 下的 QML 实现，不依赖第三方 UI 库；架构与代码地图见 `docs/ARCH.md`。

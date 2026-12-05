@@ -8,18 +8,14 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QMessageBox>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QProcess>
-#include <QProgressDialog>
-#include <QPushButton>
 #include <QRegularExpression>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTimer>
-#include <QWidget>
 #include <QDebug>
 
 namespace
@@ -181,17 +177,44 @@ QString describeNetworkFailure(const QNetworkReply* reply, const QByteArray& bod
 }
 } // namespace
 
+namespace
+{
+// 单例实例，由 main 在创建 QML 引擎前构造。
+UpdateManager* s_instance = nullptr;
+} // namespace
+
 /*****************************************************
-函数名称：UpdateManager::UpdateManager(QWidget* parentWindow, QObject* parent)
-入口参数：parentWindow为更新提示的父窗口，parent为父对象
+函数名称：UpdateManager* UpdateManager::create(QQmlEngine* engine, QJSEngine* scriptEngine)
+入口参数：engine为所属 QML 引擎，scriptEngine为脚本引擎
+出口参数：QML 单例使用的唯一实例
+函数功能：把 main 中提前创建的实例返回给 QML，并声明由 C++ 持有
+*****************************************************/
+UpdateManager* UpdateManager::create(QQmlEngine* engine, QJSEngine* scriptEngine)
+{
+    Q_UNUSED(engine);
+    Q_UNUSED(scriptEngine);
+
+    if (s_instance == nullptr)
+    {
+        // 兜底：main 未提前创建时构造一个随应用生命周期存活的实例。
+        s_instance = new UpdateManager(QCoreApplication::instance());
+    }
+
+    QQmlEngine::setObjectOwnership(s_instance, QQmlEngine::CppOwnership);
+    return s_instance;
+}
+
+/*****************************************************
+函数名称：UpdateManager::UpdateManager(QObject* parent)
+入口参数：parent为父对象
 出口参数：无
 函数功能：创建用于访问 GitHub Release 的更新管理器
 *****************************************************/
-UpdateManager::UpdateManager(QWidget* parentWindow, QObject* parent)
+UpdateManager::UpdateManager(QObject* parent)
     : QObject(parent)
-    , _parentWindow(parentWindow)
     , _networkManager(new QNetworkAccessManager(this))
 {
+    s_instance = this;
 }
 
 /*****************************************************
@@ -205,6 +228,10 @@ UpdateManager::~UpdateManager()
     if (!_installationStarted)
     {
         discardInstaller();
+    }
+    if (s_instance == this)
+    {
+        s_instance = nullptr;
     }
 }
 
@@ -227,7 +254,79 @@ void UpdateManager::checkForUpdates()
     }
 
     _checkStarted = true;
+    _checking = true;
+    emit checkingChanged();
     requestMirrorManifest();
+}
+
+/*****************************************************
+函数名称：void UpdateManager::checkManually()
+入口参数：无
+出口参数：无
+函数功能：用户手动检查更新；非安装版或正在检查、下载时给出提示或忽略
+*****************************************************/
+void UpdateManager::checkManually()
+{
+    if (_checking || _confirmVisible || _progressVisible)
+    {
+        return;
+    }
+
+    if (!QFileInfo::exists(updateScriptPath()))
+    {
+        emit notice(QStringLiteral("warning"), QStringLiteral("无法自动更新"),
+                    QStringLiteral("当前不是安装版，请到 GitHub 下载最新版本"));
+        return;
+    }
+
+    _manualCheck = true;
+    _checking = true;
+    emit checkingChanged();
+    requestMirrorManifest();
+}
+
+/*****************************************************
+函数名称：bool UpdateManager::checking() const
+入口参数：无
+出口参数：是否正在检查更新
+函数功能：返回检查状态
+*****************************************************/
+bool UpdateManager::checking() const
+{
+    return _checking;
+}
+
+/*****************************************************
+函数名称：void UpdateManager::finishCheck(bool found, const QString& failure)
+入口参数：found 表示已弹出新版本确认框，failure 为失败原因（空表示未失败）
+出口参数：无
+函数功能：结束检查状态；手动检查时提示“已是最新版本”或失败原因
+*****************************************************/
+void UpdateManager::finishCheck(bool found, const QString& failure)
+{
+    if (!_checking)
+    {
+        return;
+    }
+
+    const bool manual = _manualCheck;
+    _checking = false;
+    _manualCheck = false;
+    emit checkingChanged();
+    if (!manual)
+    {
+        return;
+    }
+
+    if (!failure.isEmpty())
+    {
+        emit notice(QStringLiteral("error"), QStringLiteral("检查更新失败"), failure);
+    }
+    else if (!found)
+    {
+        emit notice(QStringLiteral("success"), QStringLiteral("已是最新版本"),
+                    QStringLiteral("当前版本 v" COMMUNICATION_ANALYZER_VERSION));
+    }
 }
 
 /*****************************************************
@@ -336,8 +435,9 @@ void UpdateManager::handleMirrorManifestReply(QNetworkReply* reply)
     }
 
     // 清单有效但版本不新或已被跳过时直接结束，不再查询 GitHub。
-    applyAvailableRelease(manifestVersion, installerUrl, QUrl(),
-                          checksumText.toLatin1().toLower());
+    const bool found = applyAvailableRelease(manifestVersion, installerUrl, QUrl(),
+                                             checksumText.toLatin1().toLower());
+    finishCheck(found, QString());
 }
 
 /*****************************************************
@@ -524,13 +624,11 @@ bool UpdateManager::scheduleInstallerRetry()
     ++_downloadRetryCount;
     const int token = ++_retryToken;
 
-    if (_downloadProgressDialog != nullptr)
+    if (_progressVisible)
     {
-        _downloadProgressDialog->setRange(0, 0);
-        _downloadProgressDialog->setLabelText(
-            QStringLiteral("网络中断，%1 秒后第 %2 次重试…")
-                .arg(delaySeconds)
-                .arg(_downloadRetryCount));
+        setDownloadProgress(-1, QStringLiteral("网络中断，%1 秒后第 %2 次重试…")
+                                    .arg(delaySeconds)
+                                    .arg(_downloadRetryCount));
     }
 
     // 取消下载或重新开始时会递增 _retryToken，使待执行的重试自动失效。
@@ -577,6 +675,7 @@ void UpdateManager::handleLatestReleaseReply(QNetworkReply* reply)
         // 启动时自动检查失败只记录日志，避免离线或内网环境每次启动都弹窗。
         qWarning().noquote() << "Update check failed:" << networkError << "HTTP" << httpStatus
                              << failureReason;
+        finishCheck(false, failureReason.isEmpty() ? QStringLiteral("无法连接更新服务器") : failureReason);
         return;
     }
     reply->deleteLater();
@@ -585,6 +684,7 @@ void UpdateManager::handleLatestReleaseReply(QNetworkReply* reply)
     if (parseError.error != QJsonParseError::NoError || !document.isObject())
     {
         qWarning() << "Update release metadata is invalid";
+        finishCheck(false, QStringLiteral("更新信息无效"));
         return;
     }
 
@@ -592,12 +692,14 @@ void UpdateManager::handleLatestReleaseReply(QNetworkReply* reply)
     if (release.value(QStringLiteral("draft")).toBool()
         || release.value(QStringLiteral("prerelease")).toBool())
     {
+        finishCheck(false, QString());
         return;
     }
 
     QVersionNumber releaseVersion;
     if (!parseVersionText(release.value(QStringLiteral("tag_name")).toString(), &releaseVersion))
     {
+        finishCheck(false, QStringLiteral("更新信息无效"));
         return;
     }
 
@@ -607,11 +709,13 @@ void UpdateManager::handleLatestReleaseReply(QNetworkReply* reply)
     if (!installerUrl.isValid() || !checksumUrl.isValid())
     {
         qWarning() << "Update release does not contain the required MSI assets";
+        finishCheck(false, QStringLiteral("最新版本中缺少安装包"));
         return;
     }
 
     // GitHub 路径不随清单下发校验值，稍后单独下载 SHA-256 文件。
-    applyAvailableRelease(releaseVersion, installerUrl, checksumUrl, QByteArray());
+    const bool found = applyAvailableRelease(releaseVersion, installerUrl, checksumUrl, QByteArray());
+    finishCheck(found, QString());
 }
 
 /*****************************************************
@@ -636,8 +740,8 @@ bool UpdateManager::applyAvailableRelease(const QVersionNumber& version, const Q
         return false;
     }
 
-    // 用户已选择跳过该版本时不再提示，更新的版本发布后照常提示。
-    if (QSettings(QString::fromLatin1(kSettingsName), QString::fromLatin1(kSettingsName))
+    // 用户已选择跳过该版本时不再提示（手动检查除外），更新的版本发布后照常提示。
+    if (!_manualCheck && QSettings(QString::fromLatin1(kSettingsName), QString::fromLatin1(kSettingsName))
             .value(QString::fromLatin1(kSkippedVersionKey)).toString() == version.toString())
     {
         return false;
@@ -841,80 +945,167 @@ void UpdateManager::handleInstallerFinished(QNetworkReply* reply)
 }
 
 /*****************************************************
+函数名称：bool UpdateManager::confirmVisible() const
+入口参数：无
+出口参数：是否显示确认框
+函数功能：返回新版本确认框的显示状态
+*****************************************************/
+bool UpdateManager::confirmVisible() const
+{
+    return _confirmVisible;
+}
+
+/*****************************************************
+函数名称：QString UpdateManager::confirmText() const
+入口参数：无
+出口参数：确认框正文
+函数功能：返回当前版本与最新版本说明
+*****************************************************/
+QString UpdateManager::confirmText() const
+{
+    return _confirmText;
+}
+
+/*****************************************************
+函数名称：bool UpdateManager::progressVisible() const
+入口参数：无
+出口参数：是否显示下载进度框
+函数功能：返回下载进度框的显示状态
+*****************************************************/
+bool UpdateManager::progressVisible() const
+{
+    return _progressVisible;
+}
+
+/*****************************************************
+函数名称：int UpdateManager::progressValue() const
+入口参数：无
+出口参数：下载进度百分比，-1 表示进度未知
+函数功能：返回下载进度百分比
+*****************************************************/
+int UpdateManager::progressValue() const
+{
+    return _progressValue;
+}
+
+/*****************************************************
+函数名称：QString UpdateManager::progressText() const
+入口参数：无
+出口参数：下载进度提示文字
+函数功能：返回下载进度提示文字
+*****************************************************/
+QString UpdateManager::progressText() const
+{
+    return _progressText;
+}
+
+/*****************************************************
 函数名称：void UpdateManager::showUpdateConfirmation()
 入口参数：无
 出口参数：无
-函数功能：询问用户立即更新、跳过此版本或稍后提醒
+函数功能：通知界面显示新版本确认框（立即更新、跳过此版本或稍后提醒）
 *****************************************************/
 void UpdateManager::showUpdateConfirmation()
 {
-    const QString title = QStringLiteral("发现新版本");
-    const QString message = QStringLiteral("当前版本：v%1\n最新版本：v%2\n\n是否立即下载并安装更新？")
-                                .arg(QStringLiteral(COMMUNICATION_ANALYZER_VERSION),
-                                     _availableVersion.toString());
-    QMessageBox messageBox(QMessageBox::Question, title, message, QMessageBox::NoButton, _parentWindow);
-    QPushButton* installButton = messageBox.addButton(QStringLiteral("立即更新"), QMessageBox::AcceptRole);
-    QPushButton* skipButton = messageBox.addButton(QStringLiteral("跳过此版本"), QMessageBox::DestructiveRole);
-    messageBox.addButton(QStringLiteral("稍后提醒"), QMessageBox::RejectRole);
-    messageBox.setDefaultButton(installButton);
-    messageBox.exec();
+    _confirmText = QStringLiteral("当前版本：v%1\n最新版本：v%2\n\n是否立即下载并安装更新？")
+                       .arg(QStringLiteral(COMMUNICATION_ANALYZER_VERSION),
+                            _availableVersion.toString());
+    _confirmVisible = true;
+    emit confirmChanged();
+}
 
-    if (messageBox.clickedButton() == installButton)
+/*****************************************************
+函数名称：void UpdateManager::closeUpdateConfirmation()
+入口参数：无
+出口参数：无
+函数功能：关闭新版本确认框
+*****************************************************/
+void UpdateManager::closeUpdateConfirmation()
+{
+    if (!_confirmVisible)
     {
-        // 镜像清单已直接下发校验值时跳过校验文件下载，GitHub 路径行为不变。
-        if (!_expectedChecksum.isEmpty())
-        {
-            requestInstaller(_installerUrl);
-        }
-        else
-        {
-            requestChecksum(_checksumUrl);
-        }
+        return;
     }
-    else if (messageBox.clickedButton() == skipButton)
+
+    _confirmVisible = false;
+    emit confirmChanged();
+}
+
+/*****************************************************
+函数名称：void UpdateManager::acceptUpdate()
+入口参数：无
+出口参数：无
+函数功能：用户选择立即更新，下载校验文件或直接下载安装包
+*****************************************************/
+void UpdateManager::acceptUpdate()
+{
+    if (!_confirmVisible)
     {
-        QSettings settings(QString::fromLatin1(kSettingsName), QString::fromLatin1(kSettingsName));
-        settings.setValue(QString::fromLatin1(kSkippedVersionKey), _availableVersion.toString());
+        return;
     }
+
+    closeUpdateConfirmation();
+    // 镜像清单已直接下发校验值时跳过校验文件下载，GitHub 路径行为不变。
+    if (!_expectedChecksum.isEmpty())
+    {
+        requestInstaller(_installerUrl);
+    }
+    else
+    {
+        requestChecksum(_checksumUrl);
+    }
+}
+
+/*****************************************************
+函数名称：void UpdateManager::skipVersion()
+入口参数：无
+出口参数：无
+函数功能：用户选择跳过此版本，记录后不再提示该版本
+*****************************************************/
+void UpdateManager::skipVersion()
+{
+    if (!_confirmVisible)
+    {
+        return;
+    }
+
+    closeUpdateConfirmation();
+    QSettings settings(QString::fromLatin1(kSettingsName), QString::fromLatin1(kSettingsName));
+    settings.setValue(QString::fromLatin1(kSkippedVersionKey), _availableVersion.toString());
+}
+
+/*****************************************************
+函数名称：void UpdateManager::remindLater()
+入口参数：无
+出口参数：无
+函数功能：用户选择稍后提醒，下次启动再检查
+*****************************************************/
+void UpdateManager::remindLater()
+{
+    closeUpdateConfirmation();
 }
 
 /*****************************************************
 函数名称：void UpdateManager::showDownloadProgress()
 入口参数：无
 出口参数：无
-函数功能：显示更新安装包下载进度对话框
+函数功能：通知界面显示安装包下载进度框
 *****************************************************/
 void UpdateManager::showDownloadProgress()
 {
-    if (_downloadProgressDialog == nullptr)
-    {
-        _downloadProgressDialog = new QProgressDialog(_parentWindow);
-        _downloadProgressDialog->setWindowTitle(QStringLiteral("正在下载更新"));
-        _downloadProgressDialog->setWindowModality(Qt::ApplicationModal);
-        _downloadProgressDialog->setAutoClose(false);
-        _downloadProgressDialog->setAutoReset(false);
-        _downloadProgressDialog->setMinimumDuration(0);
-        _downloadProgressDialog->setCancelButtonText(QStringLiteral("取消下载"));
-        connect(_downloadProgressDialog, &QProgressDialog::canceled,
-                this, &UpdateManager::cancelDownload);
-    }
-
-    _downloadProgressDialog->setLabelText(
-        QStringLiteral("正在下载 v%1 更新安装包…").arg(_availableVersion.toString()));
-    _downloadProgressDialog->setRange(0, 0);
-    _downloadProgressDialog->setValue(0);
-    _downloadProgressDialog->show();
+    _progressVisible = true;
+    setDownloadProgress(-1, QStringLiteral("正在下载 v%1 更新安装包…").arg(_availableVersion.toString()));
 }
 
 /*****************************************************
 函数名称：void UpdateManager::updateDownloadProgress(qint64 receivedBytes, qint64 totalBytes)
 入口参数：receivedBytes为已下载字节数，totalBytes为总字节数
 出口参数：无
-函数功能：按续传起点加本次进度更新进度条百分比和提示文本
+函数功能：按续传起点加本次进度更新进度百分比和提示文本
 *****************************************************/
 void UpdateManager::updateDownloadProgress(qint64 receivedBytes, qint64 totalBytes)
 {
-    if (_downloadProgressDialog == nullptr || totalBytes <= 0)
+    if (!_progressVisible || totalBytes <= 0)
     {
         return;
     }
@@ -923,36 +1114,52 @@ void UpdateManager::updateDownloadProgress(qint64 receivedBytes, qint64 totalByt
     const qint64 receivedTotal = _resumeOffset + receivedBytes;
     const qint64 byteTotal = _resumeOffset + totalBytes;
     const int percentage = static_cast<int>((receivedTotal * 100) / byteTotal);
-    _downloadProgressDialog->setRange(0, 100);
-    _downloadProgressDialog->setValue(percentage);
-    _downloadProgressDialog->setLabelText(
-        QStringLiteral("正在下载 v%1 更新安装包：%2%").arg(_availableVersion.toString()).arg(percentage));
+    setDownloadProgress(percentage,
+                        QStringLiteral("正在下载 v%1 更新安装包：%2%")
+                            .arg(_availableVersion.toString())
+                            .arg(percentage));
+}
+
+/*****************************************************
+函数名称：void UpdateManager::setDownloadProgress(int value, const QString& text)
+入口参数：value为进度百分比（-1 为不确定），text为提示文字
+出口参数：无
+函数功能：更新下载进度状态并在变化时通知界面
+*****************************************************/
+void UpdateManager::setDownloadProgress(int value, const QString& text)
+{
+    _progressValue = value;
+    _progressText = text;
+    emit progressChanged();
 }
 
 /*****************************************************
 函数名称：void UpdateManager::closeDownloadProgress()
 入口参数：无
 出口参数：无
-函数功能：隐藏当前更新安装包下载进度对话框
+函数功能：通知界面关闭下载进度框
 *****************************************************/
 void UpdateManager::closeDownloadProgress()
 {
-    if (_downloadProgressDialog != nullptr)
+    if (!_progressVisible)
     {
-        _downloadProgressDialog->hide();
+        return;
     }
+
+    _progressVisible = false;
+    emit progressChanged();
 }
 
 /*****************************************************
 函数名称：void UpdateManager::showUpdateError(const QString& message)
 入口参数：message为需要显示的更新失败原因
 出口参数：无
-函数功能：向用户显示可见的更新失败信息
+函数功能：记录日志并通知界面显示更新失败对话框
 *****************************************************/
 void UpdateManager::showUpdateError(const QString& message)
 {
     qWarning() << message;
-    QMessageBox::warning(_parentWindow, QStringLiteral("更新失败"), message);
+    emit errorOccurred(QStringLiteral("更新失败"), message);
 }
 
 /*****************************************************

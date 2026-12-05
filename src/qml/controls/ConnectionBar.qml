@@ -1,0 +1,220 @@
+// 连接工具栏：位于页面区顶部、与页面内容左对齐，控件间距 6，窄时自动换行。依次为传输方式、端口、
+// 波特率、数据位、校验位、停止位、分隔线、刷新、BLE 特征与连接开关，所有页面可见。
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import App
+
+Item {
+    id: connectionBar
+
+    // 工具栏高度。
+    implicitHeight: barFlow.implicitHeight
+    // 当前是否为 BLE 传输方式。
+    readonly property bool bleMode: Connection.transport === 1
+    // 连接后锁定硬件参数。
+    readonly property bool locked: Connection.connected
+    // 当前端口的提示文字。
+    readonly property string portTip: {
+        const ports = Connection.ports
+        for (let index = 0; index < ports.length; ++index) {
+            if (ports[index].id === Connection.currentPortId)
+                return ports[index].tip
+        }
+        return ""
+    }
+
+    /*****************************************************
+    函数名称：portIndex(portId)
+    入口参数：portId为端口编号
+    出口参数：该编号在端口列表中的下标，未找到返回 -1
+    函数功能：把当前端口编号映射为下拉选择框的当前下标
+    *****************************************************/
+    function portIndex(portId) {
+        const ports = Connection.ports
+        for (let index = 0; index < ports.length; ++index) {
+            if (ports[index].id === portId)
+                return index
+        }
+        return -1
+    }
+
+    // 按宽度自动换行，窗口变窄时控件折到下一行而不是被截断。
+    Flow {
+        id: barFlow
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        spacing: 6
+
+        // 传输方式：始终显示，无 BLE 通道时只有“串口”一项。
+        ChoiceBox {
+            id: transportBox
+
+            width: 76
+            height: Theme.controlHeight
+            model: Connection.bleAvailable ? [{ text: qsTr("串口"), value: 0 }, { text: qsTr("BLE"), value: 1 }]
+                                           : [{ text: qsTr("串口"), value: 0 }]
+            textRole: "text"
+            valueRole: "value"
+            currentIndex: Connection.transport
+            enabled: !connectionBar.locked
+            onActivated: Connection.transport = currentValue
+        }
+
+        // 端口列表：BLE 设备名称较长，使用更宽的显示区域与弹出列表。
+        ChoiceBox {
+            id: portBox
+
+            width: 140
+            height: Theme.controlHeight
+            popupMinWidth: connectionBar.bleMode ? 360 : 0
+            model: Connection.ports
+            textRole: "text"
+            valueRole: "id"
+            currentIndex: connectionBar.portIndex(Connection.currentPortId)
+            enabled: !connectionBar.locked
+            onActivated: Connection.currentPortId = currentValue
+            // 下拉展开期间挂起列表刷新，避免当前选择跳动。
+            onPopupVisibleChanged: Connection.holdPortList = popupVisible
+        }
+
+        // 波特率。
+        ChoiceBox {
+            visible: !connectionBar.bleMode
+            width: 96
+            height: Theme.controlHeight
+            model: Connection.baudRates
+            currentIndex: Connection.baudRates.indexOf(Connection.baudRate)
+            enabled: !connectionBar.locked
+            onActivated: Connection.baudRate = currentText
+        }
+
+        // 数据位。
+        ChoiceBox {
+            visible: !connectionBar.bleMode
+            width: 72
+            height: Theme.controlHeight
+            model: Connection.dataBitsOptions
+            textRole: "text"
+            valueRole: "value"
+            // 引用 count 使模型就绪后重新求值，否则初始绑定得到 -1。
+            currentIndex: count > 0 ? indexOfValue(Connection.dataBits) : -1
+            enabled: !connectionBar.locked
+            onActivated: Connection.dataBits = currentValue
+        }
+
+        // 校验位。
+        ChoiceBox {
+            visible: !connectionBar.bleMode
+            width: 96
+            height: Theme.controlHeight
+            model: Connection.parityOptions
+            textRole: "text"
+            valueRole: "value"
+            // 引用 count 使模型就绪后重新求值，否则初始绑定得到 -1。
+            currentIndex: count > 0 ? indexOfValue(Connection.parity) : -1
+            enabled: !connectionBar.locked
+            onActivated: Connection.parity = currentValue
+        }
+
+        // 停止位。
+        ChoiceBox {
+            visible: !connectionBar.bleMode
+            width: 56
+            height: Theme.controlHeight
+            model: Connection.stopBitsOptions
+            textRole: "text"
+            valueRole: "value"
+            // 引用 count 使模型就绪后重新求值，否则初始绑定得到 -1。
+            currentIndex: count > 0 ? indexOfValue(Connection.stopBits) : -1
+            enabled: !connectionBar.locked
+            onActivated: Connection.stopBits = currentValue
+        }
+
+        // 分隔线：1 像素细线，高为工具栏的 60%。
+        Item {
+            width: 1
+            height: Theme.controlHeight
+
+            Rectangle {
+                anchors.centerIn: parent
+                width: 1
+                height: parent.height * 0.6
+                color: Theme.basicBorderDeep
+            }
+        }
+
+        // 刷新串口列表或重新扫描 BLE 设备。
+        IconButton {
+            id: refreshButton
+
+            width: 34
+            height: 32
+            glyph: Icons.refresh
+            glyphSize: 17
+            enabled: !connectionBar.locked
+            onClicked: Connection.refresh()
+        }
+
+        // BLE 特征 Rx/Tx 选择，仅在 BLE 模式且已连接时可用。
+        IconButton {
+            id: bleCharacteristicButton
+
+            visible: connectionBar.bleMode
+            width: 32
+            height: 32
+            glyph: Icons.listTree
+            glyphSize: 16
+            enabled: connectionBar.locked && connectionBar.bleMode
+            onClicked: blePopup.opened ? blePopup.close() : blePopup.open()
+        }
+
+        // 连接开关：已连接时为主色选中态。
+        ToggleButton {
+            id: connectionButton
+
+            width: 80
+            height: 32
+            text: Connection.connected ? qsTr("已连接") : qsTr("连接")
+            toggled: Connection.connected
+            enabled: Connection.connected || Connection.ports.length > 0
+            onClicked: Connection.toggleConnection()
+        }
+    }
+
+    // 悬停提示。
+    HoverTip {
+        target: portBox
+        text: connectionBar.portTip
+    }
+
+    HoverTip {
+        target: refreshButton
+        text: connectionBar.bleMode ? qsTr("清空并重新扫描 BLE 设备") : qsTr("刷新串口列表")
+    }
+
+    HoverTip {
+        target: bleCharacteristicButton
+        text: qsTr("BLE 特征 Rx/Tx")
+    }
+
+    // BLE 特征选择面板，弹出在特征按钮下方。
+    BleCharacteristicPopup {
+        id: blePopup
+
+        parent: bleCharacteristicButton
+        x: 0
+        y: bleCharacteristicButton.height + 4
+    }
+
+    // 收发特征未自动识别时，连接成功后自动弹出特征选择面板。
+    Connections {
+        target: Connection
+
+        function onBleCharacteristicPanelRequested() {
+            if (bleCharacteristicButton.enabled)
+                blePopup.open()
+        }
+    }
+}

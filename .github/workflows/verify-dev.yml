@@ -19,8 +19,6 @@ jobs:
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
-        with:
-          submodules: recursive
 
       - name: Ensure release version is new
         if: github.event_name == 'pull_request'
@@ -45,7 +43,7 @@ jobs:
         with:
           version: 6.6.3
           arch: win64_msvc2019_64
-          modules: qtserialport
+          modules: qtserialport qtconnectivity
 
       - name: Install WiX Toolset v3
         shell: pwsh
@@ -57,6 +55,14 @@ jobs:
           cmake -S . -B build/verify -G Ninja `
             -DCMAKE_BUILD_TYPE=Release `
             "-DQt6_DIR=$env:QT_ROOT_DIR/lib/cmake/Qt6" `
+            -DCOMMUNICATION_ANALYZER_REQUIRE_BLE=ON `
             -DCOMMUNICATION_ANALYZER_RUN_AFTER_BUILD=OFF
           cmake --build build/verify --config Release --parallel
           cpack --config build/verify/CPackConfig.cmake -G WIX -B artifact
+
+      - name: Upload MSI
+        uses: actions/upload-artifact@v4
+        with:
+          name: CommunicationAnalyzer-dev-msi
+          path: artifact/CommunicationAnalyzer-x64.msi
+          retention-days: 7
