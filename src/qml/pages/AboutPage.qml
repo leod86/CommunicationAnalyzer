@@ -1,68 +1,51 @@
-// 关于页：应用名称、版本号与简介。
+// 关于页：仿 Win顺 设置窗口页面。左上 24 像素粗体页标题，其下“通讯协议分析仪”分区卡片，
+// 显示当前版本，并可手动检查更新。
 import QtQuick
-import QtQuick.Layouts
 import App
 
 Item {
     id: aboutPage
 
-    ColumnLayout {
+    // 页标题。
+    Text {
+        id: pageTitle
+        x: 20
+        y: 12
+        text: qsTr("关于")
+        font.family: Theme.fontFamily
+        font.pixelSize: Theme.fontDisplay
+        font.bold: true
+        color: Theme.text
+    }
+
+    Column {
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.margins: 24
-        spacing: 16
+        anchors.top: pageTitle.bottom
+        anchors.leftMargin: 20
+        anchors.rightMargin: 20
+        anchors.topMargin: 16
+        spacing: 20
 
-        Text {
-            text: qsTr("关于")
-            font.family: Theme.fontFamily
-            font.pixelSize: Theme.fontTitle - 6
-            font.weight: Font.DemiBold
-            color: Theme.text
-        }
+        SettingsSection {
+            width: parent.width
+            title: qsTr("通讯协议分析仪")
+            glyph: Icons.infoOutline
 
-        Card {
-            Layout.fillWidth: true
-            spacing: 8
-
-            Row {
-                spacing: 14
-
-                Text {
-                    text: Icons.table
-                    font.family: SystemTheme.iconFont
-                    font.pixelSize: 28
-                    color: Theme.accent
-                    anchors.verticalCenter: parent.verticalCenter
-                }
-
-                Column {
-                    spacing: 4
-
-                    Text {
-                        text: qsTr("通讯协议分析仪")
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.fontSubtitle
-                        font.weight: Font.DemiBold
-                        color: Theme.text
-                    }
-
-                    Text {
-                        text: qsTr("版本 %1").arg(Qt.application.version)
-                        font.family: Theme.fontFamily
-                        font.pixelSize: Theme.fontBody
-                        color: Theme.subtext
-                    }
-                }
+            SettingRow {
+                title: qsTr("当前版本")
+                description: qsTr("v%1").arg(Qt.application.version)
             }
 
-            Text {
-                width: parent.width
-                text: qsTr("串口/BLE 通讯监视与 RTCM3 解析工具")
-                wrapMode: Text.Wrap
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontBody
-                color: Theme.subtext
+            SettingRow {
+                title: qsTr("检查更新")
+                description: qsTr("程序启动时会自动检查 GitHub 正式版本，确认后下载、安装并自动重启；也可以随时手动检查。")
+
+                FlatButton {
+                    text: Updater.checking ? qsTr("正在检查…") : qsTr("检查更新")
+                    enabled: !Updater.checking
+                    onClicked: Updater.checkManually()
+                }
             }
         }
     }

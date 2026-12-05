@@ -1,4 +1,6 @@
-// 通用表格：顶部表头行加 ListView 数据行，按列定义的角色名取值，宽度 -1 的列填满剩余宽度。
+// 通用表格：仿 ElaTableView。外框圆角 3、PopupBorder 描边、BasicBaseAlpha 底；表头 BasicBaseDeepAlpha 底、文字居中；
+// 数据行高 26、隔行 BasicAlternating，选中 BasicSelectedAlpha 并在首列画主色竖标记，悬停 BasicHoverAlpha。
+// 按列定义的角色名取值，宽度 -1 的列填满剩余宽度。
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -14,7 +16,7 @@ Item {
     // 行高。
     property int rowHeight: 26
     // 表头高度。
-    property int headerHeight: 28
+    property int headerHeight: 30
     // 当前选中行号，-1 表示无选中。
     property int currentRow: -1
 
@@ -62,7 +64,7 @@ Item {
     function cellColor(row, column) {
         if (row && column.dangerWhen !== undefined && column.dangerWhen(row[column.role]))
             return Theme.danger
-        return Theme.text
+        return Theme.basicText
     }
 
     // 指定列的实际宽度，-1 列平分剩余宽度。
@@ -80,14 +82,30 @@ Item {
         tableView.positionViewAtEnd()
     }
 
-    // 表头：随内容横向偏移，与数据行保持对齐。
+    // 外框。
+    Rectangle {
+        anchors.fill: parent
+        anchors.margins: 1
+        radius: 3
+        color: Theme.basicBaseAlpha
+        border.width: 1
+        border.color: Theme.popupBorder
+    }
+
+    // 表头：随内容横向偏移，与数据行保持对齐；右侧未用区域为 BasicBaseDeep。
     Item {
         id: headerArea
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.top: parent.top
+        anchors.margins: 1
         height: table.headerHeight
         clip: true
+
+        Rectangle {
+            anchors.fill: parent
+            color: Theme.basicBaseDeep
+        }
 
         Row {
             id: headerRow
@@ -97,31 +115,34 @@ Item {
             Repeater {
                 model: table.columns
 
-                delegate: Text {
+                delegate: Item {
+                    id: headerCell
                     required property var modelData
                     width: table.columnWidth(modelData)
                     height: headerRow.height
-                    leftPadding: 8
-                    rightPadding: 8
-                    verticalAlignment: Text.AlignVCenter
-                    elide: Text.ElideRight
-                    text: modelData.title
-                    font.family: Theme.fontFamily
-                    font.pixelSize: Theme.fontCaption
-                    color: Theme.subtext
+
+                    // 节背景，右侧留 1 像素缝隙作为分节线。
+                    Rectangle {
+                        width: parent.width - 1
+                        height: parent.height
+                        color: Theme.basicBaseDeepAlpha
+                    }
+
+                    Text {
+                        anchors.fill: parent
+                        leftPadding: 6
+                        rightPadding: 6
+                        horizontalAlignment: Text.AlignHCenter
+                        verticalAlignment: Text.AlignVCenter
+                        elide: Text.ElideRight
+                        text: headerCell.modelData.title
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.fontBody
+                        color: Theme.basicText
+                    }
                 }
             }
         }
-    }
-
-    // 表头与数据行之间的分隔线。
-    Rectangle {
-        id: headerSeparator
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: headerArea.bottom
-        height: 1
-        color: Theme.cardBorder
     }
 
     // 数据行列表，支持横向滚动与键盘复制。
@@ -129,8 +150,11 @@ Item {
         id: tableView
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.top: headerSeparator.bottom
+        anchors.top: headerArea.bottom
         anchors.bottom: parent.bottom
+        anchors.leftMargin: 1
+        anchors.rightMargin: 1
+        anchors.bottomMargin: 1
         clip: true
         focus: true
         boundsBehavior: Flickable.StopAtBounds
@@ -149,10 +173,26 @@ Item {
             height: table.rowHeight
             color: {
                 if (table.currentRow === rowItem.index)
-                    return Theme.selection
-                if (rowMouse.containsMouse)
-                    return Theme.hover
-                return rowItem.index % 2 === 1 ? Theme.cardFill : "transparent"
+                    return Theme.basicSelectedAlpha
+                return rowItem.index % 2 === 1 ? Theme.basicAlternating : "transparent"
+            }
+
+            // 悬停覆盖层。
+            Rectangle {
+                anchors.fill: parent
+                visible: rowMouse.containsMouse
+                color: Theme.basicHoverAlpha
+            }
+
+            // 选中行首列主色竖标记。
+            Rectangle {
+                visible: table.currentRow === rowItem.index
+                x: 3
+                y: Math.floor(rowItem.height / 4)
+                width: 3
+                height: rowItem.height - 2 * y
+                radius: 3
+                color: Theme.primaryNormal
             }
 
             Row {
@@ -162,16 +202,18 @@ Item {
                     model: table.columns
 
                     delegate: Text {
+                        required property int index
                         required property var modelData
                         width: table.columnWidth(modelData)
                         height: rowItem.height
-                        leftPadding: 8
-                        rightPadding: 8
+                        // 首列额外内缩 11（ElaTableView 的 _horizontalPadding）。
+                        leftPadding: index === 0 ? 15 : 4
+                        rightPadding: 4
                         verticalAlignment: Text.AlignVCenter
                         elide: Text.ElideRight
                         text: table.cellText(rowItem.rowData, modelData)
                         font.family: Theme.fontFamily
-                        font.pixelSize: Theme.fontCaption
+                        font.pixelSize: Theme.fontBody
                         color: table.cellColor(rowItem.rowData, modelData)
                     }
                 }

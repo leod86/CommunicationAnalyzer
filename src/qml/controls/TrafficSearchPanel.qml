@@ -22,6 +22,9 @@ Item {
         InputBox {
             id: searchInput
             width: parent.width
+            height: Theme.controlHeight
+            font.pixelSize: Theme.fontCompact
+            clearButtonEnabled: true
             placeholderText: qsTr("搜索接收报文")
             text: Traffic.searchQuery
 

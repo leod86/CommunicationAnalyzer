@@ -24,8 +24,11 @@ class WindowFrame : public QObject, public QAbstractNativeEventFilter
     // 最大化按钮项（预留给 Win11 贴靠布局 HTMAXBUTTON，当前命中测试未使用）。
     // 是否使用深色 DWM 边框（由 QML 绑定 SystemTheme.dark）。
     Q_PROPERTY(bool dark READ dark WRITE setDark NOTIFY darkChanged FINAL)
-    // 是否启用 Mica 背景（由 QML 绑定 SystemTheme.mica），启用时窗口底色须为透明。
-    Q_PROPERTY(bool mica READ mica WRITE setMica NOTIFY micaChanged FINAL)
+    // 系统背景效果（取值同 SystemTheme.windowDisplayMode）：2 Mica，3 Mica-Alt，4 Acrylic，5 Dwm-Blur，
+    // 其余为无系统背景；有系统背景时窗口底色须为透明。
+    Q_PROPERTY(int backdrop READ backdrop WRITE setBackdrop NOTIFY backdropChanged FINAL)
+    // 窗口是否置顶。
+    Q_PROPERTY(bool topMost READ topMost WRITE setTopMost NOTIFY topMostChanged FINAL)
     Q_PROPERTY(QQuickItem* maximizeButton READ maximizeButton WRITE setMaximizeButton NOTIFY maximizeButtonChanged FINAL)
 
 public:
@@ -41,9 +44,12 @@ public:
     // 返回/设置深色边框。
     bool dark() const;
     void setDark(bool dark);
-    // 返回/设置 Mica 背景。
-    bool mica() const;
-    void setMica(bool mica);
+    // 返回/设置系统背景效果。
+    int backdrop() const;
+    void setBackdrop(int backdrop);
+    // 返回/设置窗口置顶。
+    bool topMost() const;
+    void setTopMost(bool topMost);
     // 返回最大化按钮项。
     QQuickItem* maximizeButton() const;
     // 设置最大化按钮项。
@@ -68,15 +74,20 @@ signals:
     void maximizeButtonChanged();
     // 深色边框变化信号。
     void darkChanged();
-    // Mica 背景变化信号。
-    void micaChanged();
+    // 系统背景效果变化信号。
+    void backdropChanged();
+    // 置顶状态变化信号。
+    void topMostChanged();
 
 private:
-    // 应用无边框原生样式（边框、阴影、深色边框、Mica 背景）。
+    // 应用无边框原生样式（边框、阴影、深色边框、系统背景）。
     void applyFrame();
+    // 按 _topMost 设置原生窗口的置顶层级。
+    void applyTopMost();
 
     bool _dark = false;                   // 是否深色边框
-    bool _mica = false;                   // 是否启用 Mica
+    int _backdrop = 0;                    // 系统背景效果
+    bool _topMost = false;                // 是否置顶
 
     QPointer<QQuickWindow> _window;       // 接管的窗口
     QPointer<QQuickItem> _maximizeButton; // 最大化按钮项

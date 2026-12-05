@@ -21,8 +21,48 @@ constexpr int kDwmFrameMargin = 1;
 // DWMWA_SYSTEMBACKDROP_TYPE 属性编号及取值（旧 SDK 未定义）。
 constexpr int kDwmSystemBackdropType = 38;
 constexpr int kBackdropNone = 1;
-// 4 为 Mica Alt（标签页式 Mica），取色比 2 更浓，与 Ela 一致。
-constexpr int kBackdropMica = 4;
+constexpr int kBackdropMainWindow = 2;      // Mica
+constexpr int kBackdropTransientWindow = 3; // Acrylic
+constexpr int kBackdropTabbedWindow = 4;    // Mica Alt
+// 窗口效果取值（同 SystemTheme.windowDisplayMode）。
+constexpr int kModeMica = 2;
+constexpr int kModeMicaAlt = 3;
+constexpr int kModeAcrylic = 4;
+constexpr int kModeDwmBlur = 5;
+#ifdef Q_OS_WIN
+// SetWindowCompositionAttribute 的结构体（未公开 API，参照 Ela 的 DWM-Blur 实现）。
+struct AccentPolicy
+{
+    int accentState;
+    int accentFlags;
+    int gradientColor;
+    int animationId;
+};
+struct WindowCompositionAttribData
+{
+    int attrib;
+    void* data;
+    SIZE_T size;
+};
+constexpr int kWcaAccentPolicy = 19;
+constexpr int kAccentDisabled = 0;
+constexpr int kAccentEnableBlurBehind = 3;
+using SetWindowCompositionAttributeFunc = BOOL(WINAPI*)(HWND, WindowCompositionAttribData*);
+
+// 设置窗口的 Accent 模糊状态。
+void setAccentBlur(HWND hwnd, bool enable)
+{
+    static const auto setAttribute = reinterpret_cast<SetWindowCompositionAttributeFunc>(
+        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "SetWindowCompositionAttribute")));
+    if (setAttribute == nullptr)
+    {
+        return;
+    }
+    AccentPolicy policy{enable ? kAccentEnableBlurBehind : kAccentDisabled, 0, 0, 0};
+    WindowCompositionAttribData data{kWcaAccentPolicy, &policy, sizeof(policy)};
+    setAttribute(hwnd, &data);
+}
+#endif
 // DWM 深色标题栏属性编号，Windows 10 早期版本使用 DWMWA_USE_IMMERSIVE_DARK_MODE_BEFORE_20H1。
 #ifndef DWMWA_USE_IMMERSIVE_DARK_MODE
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
@@ -161,31 +201,78 @@ void WindowFrame::setDark(bool dark)
 }
 
 /*****************************************************
-函数名称：bool WindowFrame::mica() const
+函数名称：int WindowFrame::backdrop() const
 入口参数：无
-出口参数：是否启用 Mica
-函数功能：返回是否启用 Mica 背景
+出口参数：系统背景效果
+函数功能：返回系统背景效果
 *****************************************************/
-bool WindowFrame::mica() const
+int WindowFrame::backdrop() const
 {
-    return _mica;
+    return _backdrop;
 }
 
 /*****************************************************
-函数名称：void WindowFrame::setMica(bool mica)
-入口参数：mica为是否启用 Mica
+函数名称：void WindowFrame::setBackdrop(int backdrop)
+入口参数：backdrop为系统背景效果
 出口参数：无
-函数功能：设置 Mica 背景并重新应用窗口样式
+函数功能：设置系统背景效果并重新应用窗口样式
 *****************************************************/
-void WindowFrame::setMica(bool mica)
+void WindowFrame::setBackdrop(int backdrop)
 {
-    if (_mica == mica)
+    if (_backdrop == backdrop)
     {
         return;
     }
-    _mica = mica;
-    emit micaChanged();
+    _backdrop = backdrop;
+    emit backdropChanged();
     applyFrame();
+}
+
+/*****************************************************
+函数名称：bool WindowFrame::topMost() const
+入口参数：无
+出口参数：窗口是否置顶
+函数功能：返回窗口置顶状态
+*****************************************************/
+bool WindowFrame::topMost() const
+{
+    return _topMost;
+}
+
+/*****************************************************
+函数名称：void WindowFrame::setTopMost(bool topMost)
+入口参数：topMost为是否置顶
+出口参数：无
+函数功能：设置窗口置顶状态并立即应用到原生窗口
+*****************************************************/
+void WindowFrame::setTopMost(bool topMost)
+{
+    if (_topMost == topMost)
+    {
+        return;
+    }
+    _topMost = topMost;
+    emit topMostChanged();
+    applyTopMost();
+}
+
+/*****************************************************
+函数名称：void WindowFrame::applyTopMost()
+入口参数：无
+出口参数：无
+函数功能：用 SetWindowPos 切换置顶层级，不改窗口样式，避免 Qt 重建窗口打断无边框设置
+*****************************************************/
+void WindowFrame::applyTopMost()
+{
+#ifdef Q_OS_WIN
+    if (_window == nullptr || _window->handle() == nullptr)
+    {
+        return;
+    }
+    const HWND nativeWindow = reinterpret_cast<HWND>(_window->winId());
+    SetWindowPos(nativeWindow, _topMost ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+#endif
 }
 
 /*****************************************************
@@ -275,18 +362,19 @@ bool WindowFrame::nativeEventFilter(const QByteArray& eventType, void* message, 
     {
     case WM_NCCALCSIZE:
     {
-        // 最大化时保留系统边框厚度，避免内容被裁切到屏幕外。
+        // 与 ElaAppBar 相同：左、右、下保留系统默认的（不可见）缩放边框，只去掉标题栏；
+        // 最大化时顶部同样让出边框厚度，避免内容被裁切到屏幕外。
         if (nativeMessage->wParam != 0)
         {
             auto* parameters = reinterpret_cast<NCCALCSIZE_PARAMS*>(nativeMessage->lParam);
+            const LONG originTop = parameters->rgrc[0].top;
+            DefWindowProcW(nativeWindow, WM_NCCALCSIZE, nativeMessage->wParam, nativeMessage->lParam);
+            parameters->rgrc[0].top = originTop;
             if (IsZoomed(nativeWindow))
             {
-                const int frameX = GetSystemMetrics(SM_CXSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
-                const int frameY = GetSystemMetrics(SM_CYSIZEFRAME) + GetSystemMetrics(SM_CXPADDEDBORDER);
-                parameters->rgrc[0].left += frameX;
-                parameters->rgrc[0].right -= frameX;
-                parameters->rgrc[0].top += frameY;
-                parameters->rgrc[0].bottom -= frameY;
+                const UINT dpi = GetDpiForWindow(nativeWindow);
+                parameters->rgrc[0].top += GetSystemMetricsForDpi(SM_CYSIZEFRAME, dpi)
+                                           + GetSystemMetricsForDpi(SM_CXPADDEDBORDER, dpi);
             }
         }
         if (result != nullptr)
@@ -306,18 +394,18 @@ bool WindowFrame::nativeEventFilter(const QByteArray& eventType, void* message, 
             return false;
         }
 
-        RECT windowRect{};
-        GetWindowRect(nativeWindow, &windowRect);
         // 边框判定按物理像素换算，保证高 DPI 下缩放区宽度一致。
-        const int borderX = qRound(kResizeBorder * _window->devicePixelRatio());
         const int borderY = qRound(kResizeBorder * _window->devicePixelRatio());
 
         if (!IsZoomed(nativeWindow))
         {
-            const bool onLeft = screenX - windowRect.left < borderX;
-            const bool onRight = windowRect.right - screenX <= borderX;
-            const bool onTop = screenY - windowRect.top < borderY;
-            const bool onBottom = windowRect.bottom - screenY <= borderY;
+            // 左、右、下为系统保留的不可见边框（客户区之外），顶部在客户区内留出缩放带。
+            RECT clientRect{};
+            GetClientRect(nativeWindow, &clientRect);
+            const bool onLeft = clientPoint.x < 0;
+            const bool onRight = clientPoint.x >= clientRect.right;
+            const bool onTop = clientPoint.y < borderY;
+            const bool onBottom = clientPoint.y >= clientRect.bottom;
             long hitTest = 0;
             if (onTop && onLeft)
             {
@@ -406,7 +494,7 @@ bool WindowFrame::nativeEventFilter(const QByteArray& eventType, void* message, 
 函数名称：void WindowFrame::applyFrame()
 入口参数：无
 出口参数：无
-函数功能：同步无边框样式、窗口阴影、深色边框与 Mica 背景
+函数功能：同步无边框样式、窗口阴影、深色边框与系统背景
 *****************************************************/
 void WindowFrame::applyFrame()
 {
@@ -439,7 +527,7 @@ void WindowFrame::applyFrame()
                      SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
     }
 
-    // Qt 对带透明通道的无边框窗口会开启 DWM 模糊穿透（整窗透明），会盖掉 Mica，这里关闭。
+    // Qt 对带透明通道的无边框窗口会开启 DWM 模糊穿透（整窗透明），会盖掉系统背景，这里关闭。
     DWM_BLURBEHIND blurBehind{};
     blurBehind.dwFlags = DWM_BB_ENABLE;
     blurBehind.fEnable = FALSE;
@@ -450,17 +538,41 @@ void WindowFrame::applyFrame()
         SetWindowLongPtrW(nativeWindow, GWL_EXSTYLE, exStyle & ~WS_EX_LAYERED);
     }
 
-    // Mica 需要整窗扩展边框（-1），否则只扩展 1 像素保留系统阴影。
-    const int margin = _mica ? -1 : kDwmFrameMargin;
-    const MARGINS margins{margin, margin, margin, margin};
+    // 系统背景需要整窗扩展边框（-1）；DWM 模糊同 Ela 只扩展 1 像素；无背景时扩展 1 像素保留阴影。
+    const bool systemBackdrop = _backdrop == kModeMica || _backdrop == kModeMicaAlt || _backdrop == kModeAcrylic;
+    MARGINS margins{kDwmFrameMargin, kDwmFrameMargin, kDwmFrameMargin, kDwmFrameMargin};
+    if (systemBackdrop)
+    {
+        margins = MARGINS{-1, -1, -1, -1};
+    }
+    else if (_backdrop == kModeDwmBlur)
+    {
+        margins = MARGINS{0, 1, 0, 0};
+    }
     DwmExtendFrameIntoClientArea(nativeWindow, &margins);
+    setAccentBlur(nativeWindow, _backdrop == kModeDwmBlur);
 
-    // 深色边框决定 Mica 的深浅取色。
+    // 深色边框决定系统背景的深浅取色。
     const BOOL darkValue = _dark ? TRUE : FALSE;
     DwmSetWindowAttribute(nativeWindow, DWMWA_USE_IMMERSIVE_DARK_MODE, &darkValue, sizeof(darkValue));
 
-    // 系统背景类型：1 无，4 Mica Alt（Windows 11 22H2+，旧系统调用失败无副作用）。
-    const int backdropType = _mica ? kBackdropMica : kBackdropNone;
+    // 系统背景类型（Windows 11 22H2+，旧系统调用失败无副作用）。
+    int backdropType = kBackdropNone;
+    if (_backdrop == kModeMica)
+    {
+        backdropType = kBackdropMainWindow;
+    }
+    else if (_backdrop == kModeMicaAlt)
+    {
+        backdropType = kBackdropTabbedWindow;
+    }
+    else if (_backdrop == kModeAcrylic)
+    {
+        backdropType = kBackdropTransientWindow;
+    }
     DwmSetWindowAttribute(nativeWindow, kDwmSystemBackdropType, &backdropType, sizeof(backdropType));
+
+    // 原生窗口创建后补上已保存的置顶状态。
+    applyTopMost();
 #endif
 }

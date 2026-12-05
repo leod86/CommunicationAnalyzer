@@ -25,14 +25,15 @@ Item {
         Row {
             id: selectorRow
             width: parent.width
-            height: 30
+            height: Theme.controlHeight
             spacing: 5
 
             ChoiceBox {
                 id: configBox
                 width: Math.max(0, selectorRow.width - addConfigButton.width - removeConfigButton.width
                                 - selectorRow.spacing * 2)
-                height: 30
+                height: Theme.controlHeight
+                font.pixelSize: Theme.fontCompact
                 model: protocolPanel.configModel
                 textRole: "text"
                 valueRole: "value"
@@ -49,7 +50,7 @@ Item {
             IconButton {
                 id: addConfigButton
                 width: 30
-                height: 30
+                height: Theme.controlHeight
                 glyph: Icons.plus
                 glyphSize: 14
                 onClicked: Protocol.addConfig()
@@ -64,8 +65,8 @@ Item {
             IconButton {
                 id: removeConfigButton
                 width: 30
-                height: 30
-                glyph: Icons.trash
+                height: Theme.controlHeight
+                glyph: Icons.trashCan
                 glyphSize: 14
                 enabled: Protocol.activeIndex >= 0
                 onClicked: Protocol.removeActiveConfig()
@@ -84,6 +85,14 @@ Item {
             height: Math.max(0, protocolPanel.height - selectorRow.height - addFieldButton.height
                              - 14)
             clip: true
+
+            // 滚动区视口底色。
+            Rectangle {
+                parent: fieldList
+                anchors.fill: parent
+                z: -1
+                color: Theme.scrollViewport
+            }
             spacing: 7
             model: Protocol.fields
             boundsBehavior: Flickable.StopAtBounds
@@ -94,19 +103,24 @@ Item {
                 required property int index
                 required property var modelData
 
-                width: fieldList.width
+                width: fieldList.width - 4
                 spacing: 5
 
-                // 颜色块：点击弹出颜色选择器。
-                Rectangle {
+                // 颜色块：26x26，内缩 1.5 绘制圆角 5 色块，边框为窗口中间色，悬停时为高亮色。
+                Item {
                     id: colorSwatch
-                    width: 22
-                    height: 22
+                    width: 26
+                    height: 26
                     anchors.verticalCenter: parent.verticalCenter
-                    radius: Theme.radiusSmallControl
-                    color: fieldRow.modelData.color
-                    border.width: 1
-                    border.color: Theme.controlBorder
+
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.margins: 1.5
+                        radius: 5
+                        color: fieldRow.modelData.color
+                        border.width: 1
+                        border.color: swatchMouse.containsMouse ? "#0078D4" : "#A0A0A0"
+                    }
 
                     MouseArea {
                         id: swatchMouse
@@ -129,8 +143,10 @@ Item {
                 InputBox {
                     id: nameField
                     width: 60
-                    height: 30
+                    height: Theme.controlHeight
                     anchors.verticalCenter: parent.verticalCenter
+                    font.pixelSize: Theme.fontCompact
+                    clearButtonEnabled: true
                     placeholderText: qsTr("名称")
                     text: fieldRow.modelData.name
                     onTextEdited: Protocol.setFieldName(fieldRow.index, text)
@@ -147,8 +163,10 @@ Item {
                     width: Math.max(0, fieldRow.width - colorSwatch.width - nameField.width
                                     - lengthField.width - removeFieldButton.width
                                     - fieldRow.spacing * 4)
-                    height: 30
+                    height: Theme.controlHeight
                     anchors.verticalCenter: parent.verticalCenter
+                    font.pixelSize: Theme.fontCompact
+                    clearButtonEnabled: true
                     placeholderText: qsTr("匹配HEX")
                     text: fieldRow.modelData.hex
                     validator: RegularExpressionValidator {
@@ -166,9 +184,12 @@ Item {
                 InputBox {
                     id: lengthField
                     width: 42
-                    height: 30
+                    height: Theme.controlHeight
                     anchors.verticalCenter: parent.verticalCenter
                     horizontalAlignment: TextInput.AlignHCenter
+                    leftPadding: 4
+                    rightPadding: 4
+                    font.pixelSize: Theme.fontCompact
                     placeholderText: qsTr("长度")
                     readOnly: !fieldRow.modelData.lengthEditable
                     text: fieldRow.modelData.length > 0 ? String(fieldRow.modelData.length) : ""
@@ -234,7 +255,8 @@ Item {
         FlatButton {
             id: addFieldButton
             width: parent.width
-            height: 30
+            height: Theme.controlHeight
+            font.pixelSize: Theme.fontCompact
             text: qsTr("+ 新增字段")
             enabled: Protocol.activeIndex >= 0
             onClicked: Protocol.addField()

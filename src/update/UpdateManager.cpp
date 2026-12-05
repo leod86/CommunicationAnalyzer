@@ -254,7 +254,79 @@ void UpdateManager::checkForUpdates()
     }
 
     _checkStarted = true;
+    _checking = true;
+    emit checkingChanged();
     requestMirrorManifest();
+}
+
+/*****************************************************
+函数名称：void UpdateManager::checkManually()
+入口参数：无
+出口参数：无
+函数功能：用户手动检查更新；非安装版或正在检查、下载时给出提示或忽略
+*****************************************************/
+void UpdateManager::checkManually()
+{
+    if (_checking || _confirmVisible || _progressVisible)
+    {
+        return;
+    }
+
+    if (!QFileInfo::exists(updateScriptPath()))
+    {
+        emit notice(QStringLiteral("warning"), QStringLiteral("无法自动更新"),
+                    QStringLiteral("当前不是安装版，请到 GitHub 下载最新版本"));
+        return;
+    }
+
+    _manualCheck = true;
+    _checking = true;
+    emit checkingChanged();
+    requestMirrorManifest();
+}
+
+/*****************************************************
+函数名称：bool UpdateManager::checking() const
+入口参数：无
+出口参数：是否正在检查更新
+函数功能：返回检查状态
+*****************************************************/
+bool UpdateManager::checking() const
+{
+    return _checking;
+}
+
+/*****************************************************
+函数名称：void UpdateManager::finishCheck(bool found, const QString& failure)
+入口参数：found 表示已弹出新版本确认框，failure 为失败原因（空表示未失败）
+出口参数：无
+函数功能：结束检查状态；手动检查时提示“已是最新版本”或失败原因
+*****************************************************/
+void UpdateManager::finishCheck(bool found, const QString& failure)
+{
+    if (!_checking)
+    {
+        return;
+    }
+
+    const bool manual = _manualCheck;
+    _checking = false;
+    _manualCheck = false;
+    emit checkingChanged();
+    if (!manual)
+    {
+        return;
+    }
+
+    if (!failure.isEmpty())
+    {
+        emit notice(QStringLiteral("error"), QStringLiteral("检查更新失败"), failure);
+    }
+    else if (!found)
+    {
+        emit notice(QStringLiteral("success"), QStringLiteral("已是最新版本"),
+                    QStringLiteral("当前版本 v" COMMUNICATION_ANALYZER_VERSION));
+    }
 }
 
 /*****************************************************
@@ -363,8 +435,9 @@ void UpdateManager::handleMirrorManifestReply(QNetworkReply* reply)
     }
 
     // 清单有效但版本不新或已被跳过时直接结束，不再查询 GitHub。
-    applyAvailableRelease(manifestVersion, installerUrl, QUrl(),
-                          checksumText.toLatin1().toLower());
+    const bool found = applyAvailableRelease(manifestVersion, installerUrl, QUrl(),
+                                             checksumText.toLatin1().toLower());
+    finishCheck(found, QString());
 }
 
 /*****************************************************
@@ -602,6 +675,7 @@ void UpdateManager::handleLatestReleaseReply(QNetworkReply* reply)
         // 启动时自动检查失败只记录日志，避免离线或内网环境每次启动都弹窗。
         qWarning().noquote() << "Update check failed:" << networkError << "HTTP" << httpStatus
                              << failureReason;
+        finishCheck(false, failureReason.isEmpty() ? QStringLiteral("无法连接更新服务器") : failureReason);
         return;
     }
     reply->deleteLater();
@@ -610,6 +684,7 @@ void UpdateManager::handleLatestReleaseReply(QNetworkReply* reply)
     if (parseError.error != QJsonParseError::NoError || !document.isObject())
     {
         qWarning() << "Update release metadata is invalid";
+        finishCheck(false, QStringLiteral("更新信息无效"));
         return;
     }
 
@@ -617,12 +692,14 @@ void UpdateManager::handleLatestReleaseReply(QNetworkReply* reply)
     if (release.value(QStringLiteral("draft")).toBool()
         || release.value(QStringLiteral("prerelease")).toBool())
     {
+        finishCheck(false, QString());
         return;
     }
 
     QVersionNumber releaseVersion;
     if (!parseVersionText(release.value(QStringLiteral("tag_name")).toString(), &releaseVersion))
     {
+        finishCheck(false, QStringLiteral("更新信息无效"));
         return;
     }
 
@@ -632,11 +709,13 @@ void UpdateManager::handleLatestReleaseReply(QNetworkReply* reply)
     if (!installerUrl.isValid() || !checksumUrl.isValid())
     {
         qWarning() << "Update release does not contain the required MSI assets";
+        finishCheck(false, QStringLiteral("最新版本中缺少安装包"));
         return;
     }
 
     // GitHub 路径不随清单下发校验值，稍后单独下载 SHA-256 文件。
-    applyAvailableRelease(releaseVersion, installerUrl, checksumUrl, QByteArray());
+    const bool found = applyAvailableRelease(releaseVersion, installerUrl, checksumUrl, QByteArray());
+    finishCheck(found, QString());
 }
 
 /*****************************************************
@@ -661,8 +740,8 @@ bool UpdateManager::applyAvailableRelease(const QVersionNumber& version, const Q
         return false;
     }
 
-    // 用户已选择跳过该版本时不再提示，更新的版本发布后照常提示。
-    if (QSettings(QString::fromLatin1(kSettingsName), QString::fromLatin1(kSettingsName))
+    // 用户已选择跳过该版本时不再提示（手动检查除外），更新的版本发布后照常提示。
+    if (!_manualCheck && QSettings(QString::fromLatin1(kSettingsName), QString::fromLatin1(kSettingsName))
             .value(QString::fromLatin1(kSkippedVersionKey)).toString() == version.toString())
     {
         return false;

@@ -69,7 +69,8 @@ public:
     static ConnectionController* create(QQmlEngine* engine, QJSEngine* scriptEngine);
 
     // 创建连接控制器，创建内部通道并完成信号连接。
-    explicit ConnectionController(QObject* parent = nullptr);
+    // 构造函数不提供默认参数：有默认构造时 QML 会绕过 create() 另建实例，导致界面与后端不是同一对象。
+    explicit ConnectionController(QObject* parent);
     // 释放连接控制器与内部通道。
     ~ConnectionController() override;
 

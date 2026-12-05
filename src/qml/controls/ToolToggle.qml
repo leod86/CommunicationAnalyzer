@@ -1,4 +1,6 @@
-// 工具开关按钮：图标加文字的小按钮，无边框，选中时强调色文字与浅色底（参照 Ela 工具按钮）。
+// 工具按钮：透明底、图标在文字左侧。悬停为 HoverFill 底，按下为 PressFill 底，选中为主题色淡染底且图标取主色；
+// 图标区 22 像素（字形 0.75 倍）。
+// 选中状态由外部绑定 checked 控制，按钮自身不切换（保持 checkable 为 false）。
 import QtQuick
 import QtQuick.Templates as T
 import App
@@ -8,48 +10,57 @@ T.AbstractButton {
 
     // 图标码点。
     property string glyph: ""
-    // 图标字号。
-    property int glyphSize: 12
-    // 选中状态由外部绑定 checked 控制，按钮自身不切换（保持 checkable 为 false）。
+    // 图标区边长（Ela 默认 22）。
+    property int iconSize: 22
+    // 兼容旧调用：图标字号，默认取图标区的 0.75 倍。
+    property int glyphSize: Math.round(iconSize * 0.75)
     // 提示文字。
     property string tip: ""
+    // 内容边距（Ela 为 6）。
+    readonly property int contentMargin: 6
 
-    implicitWidth: Math.max(64, contentRow.implicitWidth + 20)
-    implicitHeight: 30
+    implicitWidth: (glyph !== "" ? contentMargin * 2 + iconSize : contentMargin) + Math.ceil(textLabel.implicitWidth) + 5
+    implicitHeight: Theme.controlHeight
     hoverEnabled: true
     padding: 0
     font.family: Theme.fontFamily
-    font.pixelSize: Theme.fontCaption
+    font.pixelSize: Theme.fontCompact
 
     background: Rectangle {
-        radius: Theme.radiusControl
+        radius: Theme.radiusToolButton
         color: {
+            if (!control.enabled)
+                return "transparent"
+            if (control.pressed)
+                return Theme.pressFill
             if (control.checked)
-                return (control.hovered || control.pressed) ? Theme.hover : Theme.selection
-            return control.pressed ? Theme.selection : (control.hovered ? Theme.hover : "transparent")
+                return Theme.accentTint
+            return control.hovered ? Theme.hoverFill : "transparent"
         }
-        opacity: control.enabled ? 1.0 : 0.5
     }
 
-    contentItem: Row {
-        id: contentRow
-        anchors.centerIn: parent
-        spacing: 6
-
+    contentItem: Item {
         Text {
+            id: glyphLabel
+            x: control.contentMargin
+            width: control.iconSize
             anchors.verticalCenter: parent.verticalCenter
-            text: control.glyph
             visible: control.glyph !== ""
+            text: control.glyph
+            horizontalAlignment: Text.AlignHCenter
             font.family: SystemTheme.iconFont
             font.pixelSize: control.glyphSize
-            color: control.checked ? Theme.accent : Theme.subtext
+            color: !control.enabled ? Theme.basicTextDisable : (control.checked ? Theme.accent : Theme.basicText)
         }
 
         Text {
+            id: textLabel
+            x: control.glyph !== "" ? control.contentMargin * 2 + control.iconSize : control.contentMargin
+            width: Math.max(0, parent.width - x)
             anchors.verticalCenter: parent.verticalCenter
             text: control.text
             font: control.font
-            color: control.checked ? Theme.accent : Theme.text
+            color: control.enabled ? Theme.basicText : Theme.basicTextDisable
             elide: Text.ElideRight
         }
     }

@@ -6,6 +6,8 @@
 #include <QFont>
 #include <QJSEngine>
 #include <QQuickTextDocument>
+#include <QRegularExpression>
+#include <QVariantMap>
 #include <QSettings>
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
@@ -815,6 +817,41 @@ int TrafficController::blockPosition(int blockId) const
     }
 
     return -1;
+}
+
+/*****************************************************
+函数名称：QVariantList TrafficController::directionTags(int from, int to) const
+入口参数：from、to为文档字符范围
+出口参数：方向标签列表，每项含 position、length、received
+函数功能：查找范围内各记录行首（时间戳之后）的 [RX]/[TX] 标签，供视图绘制徽标
+*****************************************************/
+QVariantList TrafficController::directionTags(int from, int to) const
+{
+    QVariantList tags;
+    if (_document == nullptr)
+    {
+        return tags;
+    }
+
+    static const QRegularExpression directionPattern(
+        QStringLiteral("^(?:\\[\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\]\\s)?(\\[(?:RX|TX)\\])"));
+    for (QTextBlock block = _document->findBlock(qMax(0, from)); block.isValid() && block.position() <= to;
+         block = block.next())
+    {
+        const QRegularExpressionMatch match = directionPattern.match(block.text());
+        if (!match.hasMatch())
+        {
+            continue;
+        }
+
+        QVariantMap tag;
+        tag.insert(QStringLiteral("position"), block.position() + match.capturedStart(1));
+        tag.insert(QStringLiteral("length"), match.capturedLength(1));
+        tag.insert(QStringLiteral("received"), match.captured(1) == QStringLiteral("[RX]"));
+        tags.append(tag);
+    }
+
+    return tags;
 }
 
 /*****************************************************

@@ -36,13 +36,16 @@ class UpdateManager final : public QObject
     Q_PROPERTY(int progressValue READ progressValue NOTIFY progressChanged FINAL)
     // 下载进度提示文字。
     Q_PROPERTY(QString progressText READ progressText NOTIFY progressChanged FINAL)
+    // 是否正在检查更新。
+    Q_PROPERTY(bool checking READ checking NOTIFY checkingChanged FINAL)
 
 public:
     // 返回 QML 单例使用的唯一实例。
     static UpdateManager* create(QQmlEngine* engine, QJSEngine* scriptEngine);
 
     // 创建应用程序更新管理器。
-    explicit UpdateManager(QObject* parent = nullptr);
+    // 构造函数不提供默认参数：有默认构造时 QML 会绕过 create() 另建实例，导致界面与后端不是同一对象。
+    explicit UpdateManager(QObject* parent);
     // 释放更新管理器和未完成的下载文件。
     ~UpdateManager() override;
 
@@ -59,6 +62,11 @@ public:
     int progressValue() const;
     // 返回下载进度提示文字。
     QString progressText() const;
+    // 返回是否正在检查更新。
+    bool checking() const;
+
+    // 手动检查更新：忽略已跳过的版本，结束后以提示告知结果。
+    Q_INVOKABLE void checkManually();
 
     // 确认框：立即更新。
     Q_INVOKABLE void acceptUpdate();
@@ -76,8 +84,14 @@ signals:
     void progressChanged();
     // 更新失败信号，界面以对话框显示 title 与 text。
     void errorOccurred(const QString& title, const QString& text);
+    // 检查状态变化信号。
+    void checkingChanged();
+    // 手动检查结果提示，kind 为 info/success/warning/error，界面以信息栏显示。
+    void notice(const QString& kind, const QString& title, const QString& text);
 
 private:
+    // 结束一次检查：found 表示已弹出新版本确认框，failure 非空表示检查失败；手动检查时发出结果提示。
+    void finishCheck(bool found, const QString& failure);
     // 创建访问 GitHub API 或发布资源的网络请求。
     QNetworkRequest createRequest(const QUrl& url) const;
     // 获取 R2 镜像上的 latest.json 更新清单。
@@ -159,6 +173,8 @@ private:
     QString _downloadedInstallerPath;
     QByteArray _expectedChecksum;
     bool _checkStarted{false};
+    bool _checking{false}; // 是否正在检查更新
+    bool _manualCheck{false}; // 当前检查是否由用户手动发起
     bool _downloadCancelled{false};
     bool _installationStarted{false};
 

@@ -1,10 +1,8 @@
 #include "platform/SystemTheme.h"
 
-#include <QEvent>
-#include <QFont>
 #include <QFontDatabase>
 #include <QGuiApplication>
-#include <QPalette>
+#include <QScreen>
 #include <QSettings>
 
 #ifdef Q_OS_WIN
@@ -13,22 +11,23 @@
 
 namespace
 {
-// 设置键：主题模式。
-constexpr auto kThemeModeKey = "appearance/themeMode";
-// 默认强调色，系统未提供强调色时使用。
-constexpr auto kDefaultAccentColor = "#0078D4";
-// 设置键：Mica 背景开关。
-constexpr auto kMicaKey = "appearance/mica";
+// 设置键，与旧版 Ela 界面的设置页一致。
+constexpr auto kThemeKey = "appearance/theme";
+constexpr auto kWindowDisplayModeKey = "appearance/windowDisplayMode";
+constexpr auto kNavigationModeKey = "appearance/navigationMode";
+constexpr auto kStackSwitchModeKey = "appearance/stackSwitchMode";
+// 随程序打包的图标字体资源路径。
+constexpr auto kIconFontPath = ":/qt/qml/App/assets/ElaAwesome.ttf";
 
-// 读取系统内部版本号，DWMWA_SYSTEMBACKDROP_TYPE 需要 22621 及以上。
-bool isMicaSupported()
+// 读取 Windows 内部版本号，失败返回 0。
+int readWindowsBuild()
 {
 #ifdef Q_OS_WIN
     using RtlGetVersionPointer = LONG(WINAPI*)(PRTL_OSVERSIONINFOW);
     const HMODULE module = GetModuleHandleW(L"ntdll.dll");
     if (module == nullptr)
     {
-        return false;
+        return 0;
     }
     const auto rtlGetVersion = reinterpret_cast<RtlGetVersionPointer>(
         reinterpret_cast<void*>(GetProcAddress(module, "RtlGetVersion")));
@@ -36,12 +35,19 @@ bool isMicaSupported()
     versionInfo.dwOSVersionInfoSize = sizeof(versionInfo);
     if (rtlGetVersion == nullptr || rtlGetVersion(&versionInfo) != 0)
     {
-        return false;
+        return 0;
     }
-    return versionInfo.dwBuildNumber >= 22621;
+    return static_cast<int>(versionInfo.dwBuildNumber);
 #else
-    return false;
+    return 0;
 #endif
+}
+
+// 把设置值限制在合法范围内，越界时取默认值。
+int boundedValue(const QSettings& settings, const char* key, int defaultValue, int maximum)
+{
+    const int value = settings.value(QString::fromLatin1(key), defaultValue).toInt();
+    return (value >= 0 && value <= maximum) ? value : defaultValue;
 }
 }
 
@@ -49,123 +55,177 @@ bool isMicaSupported()
 函数名称：SystemTheme::SystemTheme(QObject* parent)
 入口参数：parent为父对象
 出口参数：无
-函数功能：读取主题设置并初始化系统配色与图标字体
+函数功能：读取外观设置并加载随程序打包的图标字体
 *****************************************************/
 SystemTheme::SystemTheme(QObject* parent)
     : QObject(parent)
 {
     QSettings settings;
-    const int savedMode = settings.value(QString::fromLatin1(kThemeModeKey), FollowSystem).toInt();
-    _mode = (savedMode == Light || savedMode == Dark) ? savedMode : static_cast<int>(FollowSystem);
-    _micaSupported = isMicaSupported();
-    _micaEnabled = settings.value(QString::fromLatin1(kMicaKey), true).toBool();
+    _theme = boundedValue(settings, kThemeKey, 0, 1);
+    _windowDisplayMode = boundedValue(settings, kWindowDisplayModeKey, 0, 5);
+    _navigationMode = boundedValue(settings, kNavigationModeKey, 0, 3);
+    _stackSwitchMode = boundedValue(settings, kStackSwitchModeKey, 1, 4);
+    _windowsBuild = readWindowsBuild();
 
-    // 选择可用图标字体，Windows 11 用 Fluent，Windows 10 退化为 MDL2。
-    const QStringList families = QFontDatabase::families();
-    _iconFont = families.contains(QStringLiteral("Segoe Fluent Icons"))
-                    ? QStringLiteral("Segoe Fluent Icons")
-                    : QStringLiteral("Segoe MDL2 Assets");
-
-    applySystemPalette();
-
-    // 系统配色变化时刷新生效深色与强调色。
-    if (QGuiApplication::instance() != nullptr)
-    {
-        QGuiApplication::instance()->installEventFilter(this);
-    }
+    // 加载图标字体，失败时退回系统图标字体名（图标显示为方块，但不影响功能）。
+    const int fontId = QFontDatabase::addApplicationFont(QString::fromLatin1(kIconFontPath));
+    const QStringList families = QFontDatabase::applicationFontFamilies(fontId);
+    _iconFont = families.isEmpty() ? QStringLiteral("ElaAwesome") : families.first();
 }
 
 /*****************************************************
 函数名称：SystemTheme::~SystemTheme()
 入口参数：无
 出口参数：无
-函数功能：释放主题对象前移除应用级事件过滤器
+函数功能：释放主题对象
 *****************************************************/
-SystemTheme::~SystemTheme()
-{
-    if (QGuiApplication::instance() != nullptr)
-    {
-        QGuiApplication::instance()->removeEventFilter(this);
-    }
-}
+SystemTheme::~SystemTheme() = default;
 
 /*****************************************************
-函数名称：bool SystemTheme::eventFilter(QObject* watched, QEvent* event)
-入口参数：watched为事件发送对象，event为事件
-出口参数：是否吞掉该事件
-函数功能：捕获应用配色变化事件并刷新系统配色
-*****************************************************/
-bool SystemTheme::eventFilter(QObject* watched, QEvent* event)
-{
-    // 系统调色板变化时重新读取深色状态与强调色。
-    if (event != nullptr && event->type() == QEvent::ApplicationPaletteChange)
-    {
-        applySystemPalette();
-    }
-    return QObject::eventFilter(watched, event);
-}
-
-/*****************************************************
-函数名称：int SystemTheme::mode() const
-入口参数：无
-出口参数：主题模式
-函数功能：返回当前主题模式
-*****************************************************/
-int SystemTheme::mode() const
-{
-    return _mode;
-}
-
-/*****************************************************
-函数名称：void SystemTheme::setMode(int mode)
-入口参数：mode为主题模式
+函数名称：void SystemTheme::saveValue(const char* key, int value)
+入口参数：key为设置键，value为设置值
 出口参数：无
-函数功能：设置主题模式并写入用户设置
+函数功能：写入一个外观设置
 *****************************************************/
-void SystemTheme::setMode(int mode)
+void SystemTheme::saveValue(const char* key, int value)
 {
-    const int normalizedMode = (mode == Light || mode == Dark) ? mode : static_cast<int>(FollowSystem);
-    if (normalizedMode == _mode)
+    QSettings settings;
+    settings.setValue(QString::fromLatin1(key), value);
+}
+
+/*****************************************************
+函数名称：int SystemTheme::theme() const
+入口参数：无
+出口参数：主题，0 浅色，1 深色
+函数功能：返回当前主题
+*****************************************************/
+int SystemTheme::theme() const
+{
+    return _theme;
+}
+
+/*****************************************************
+函数名称：void SystemTheme::setTheme(int theme)
+入口参数：theme为主题，0 浅色，1 深色
+出口参数：无
+函数功能：设置主题并写入用户设置
+*****************************************************/
+void SystemTheme::setTheme(int theme)
+{
+    const int normalized = theme == 1 ? 1 : 0;
+    if (normalized == _theme)
     {
         return;
     }
-
-    _mode = normalizedMode;
-    QSettings settings;
-    settings.setValue(QString::fromLatin1(kThemeModeKey), _mode);
-    emit modeChanged();
-    emit darkChanged();
+    _theme = normalized;
+    saveValue(kThemeKey, _theme);
+    emit themeChanged();
 }
 
 /*****************************************************
 函数名称：bool SystemTheme::isDark() const
 入口参数：无
-出口参数：是否生效深色
-函数功能：按主题模式返回当前是否生效深色
+出口参数：是否为深色
+函数功能：返回当前是否为深色主题
 *****************************************************/
 bool SystemTheme::isDark() const
 {
-    // 显式指定深浅色时忽略系统配色，否则跟随系统。
-    if (_mode == Light)
-    {
-        return false;
-    }
-    if (_mode == Dark)
-    {
-        return true;
-    }
-    return _systemDark;
+    return _theme == 1;
 }
 
 /*****************************************************
-函数名称：QColor SystemTheme::accent() const
+函数名称：void SystemTheme::toggleTheme()
 入口参数：无
-出口参数：系统强调色
-函数功能：返回系统强调色
+出口参数：无
+函数功能：在浅色与深色之间切换
 *****************************************************/
-QColor SystemTheme::accent() const
+void SystemTheme::toggleTheme()
 {
-    return _accent;
+    setTheme(_theme == 1 ? 0 : 1);
+}
+
+/*****************************************************
+函数名称：int SystemTheme::windowDisplayMode() const
+入口参数：无
+出口参数：窗口效果
+函数功能：返回窗口效果
+*****************************************************/
+int SystemTheme::windowDisplayMode() const
+{
+    return _windowDisplayMode;
+}
+
+/*****************************************************
+函数名称：void SystemTheme::setWindowDisplayMode(int mode)
+入口参数：mode为窗口效果，0~5
+出口参数：无
+函数功能：设置窗口效果并写入用户设置
+*****************************************************/
+void SystemTheme::setWindowDisplayMode(int mode)
+{
+    if (mode < 0 || mode > 5 || mode == _windowDisplayMode)
+    {
+        return;
+    }
+    _windowDisplayMode = mode;
+    saveValue(kWindowDisplayModeKey, _windowDisplayMode);
+    emit windowDisplayModeChanged();
+}
+
+/*****************************************************
+函数名称：int SystemTheme::navigationMode() const
+入口参数：无
+出口参数：导航栏模式
+函数功能：返回导航栏模式
+*****************************************************/
+int SystemTheme::navigationMode() const
+{
+    return _navigationMode;
+}
+
+/*****************************************************
+函数名称：void SystemTheme::setNavigationMode(int mode)
+入口参数：mode为导航栏模式，0~3
+出口参数：无
+函数功能：设置导航栏模式并写入用户设置
+*****************************************************/
+void SystemTheme::setNavigationMode(int mode)
+{
+    if (mode < 0 || mode > 3 || mode == _navigationMode)
+    {
+        return;
+    }
+    _navigationMode = mode;
+    saveValue(kNavigationModeKey, _navigationMode);
+    emit navigationModeChanged();
+}
+
+/*****************************************************
+函数名称：int SystemTheme::stackSwitchMode() const
+入口参数：无
+出口参数：页面切换动画
+函数功能：返回页面切换动画
+*****************************************************/
+int SystemTheme::stackSwitchMode() const
+{
+    return _stackSwitchMode;
+}
+
+/*****************************************************
+函数名称：void SystemTheme::setStackSwitchMode(int mode)
+入口参数：mode为页面切换动画，0~4
+出口参数：无
+函数功能：设置页面切换动画并写入用户设置
+*****************************************************/
+void SystemTheme::setStackSwitchMode(int mode)
+{
+    if (mode < 0 || mode > 4 || mode == _stackSwitchMode)
+    {
+        return;
+    }
+    _stackSwitchMode = mode;
+    saveValue(kStackSwitchModeKey, _stackSwitchMode);
+    emit stackSwitchModeChanged();
 }
 
 /*****************************************************
@@ -180,85 +240,32 @@ QString SystemTheme::iconFont() const
 }
 
 /*****************************************************
-函数名称：bool SystemTheme::micaSupported() const
+函数名称：int SystemTheme::windowsBuild() const
 入口参数：无
-出口参数：系统是否支持 Mica
-函数功能：返回系统是否支持 Mica 背景
+出口参数：Windows 内部版本号
+函数功能：返回 Windows 内部版本号
 *****************************************************/
-bool SystemTheme::micaSupported() const
+int SystemTheme::windowsBuild() const
 {
-    return _micaSupported;
+    return _windowsBuild;
 }
 
 /*****************************************************
-函数名称：bool SystemTheme::micaEnabled() const
-入口参数：无
-出口参数：用户是否开启 Mica
-函数功能：返回用户是否开启 Mica 背景
+函数名称：QRect SystemTheme::micaScreenGeometry(int x, int y) const
+入口参数：x、y为窗口左上角的逻辑坐标
+出口参数：屏幕可用区域（逻辑坐标）
+函数功能：同 ElaApplication 计算 ElaMica 底图映射的屏幕：多屏时取左上角所在屏幕，找不到或单屏时取主屏
 *****************************************************/
-bool SystemTheme::micaEnabled() const
+QRect SystemTheme::micaScreenGeometry(int x, int y) const
 {
-    return _micaEnabled;
-}
-
-/*****************************************************
-函数名称：void SystemTheme::setMicaEnabled(bool enabled)
-入口参数：enabled为是否开启 Mica
-出口参数：无
-函数功能：设置 Mica 背景开关并写入用户设置
-*****************************************************/
-void SystemTheme::setMicaEnabled(bool enabled)
-{
-    if (_micaEnabled == enabled)
+    QScreen* screen = nullptr;
+    if (QGuiApplication::screens().count() > 1)
     {
-        return;
+        screen = QGuiApplication::screenAt(QPoint(x, y));
     }
-    _micaEnabled = enabled;
-    QSettings settings;
-    settings.setValue(QString::fromLatin1(kMicaKey), _micaEnabled);
-    emit micaChanged();
-}
-
-/*****************************************************
-函数名称：bool SystemTheme::mica() const
-入口参数：无
-出口参数：当前是否生效 Mica
-函数功能：系统支持且用户开启时返回真
-*****************************************************/
-bool SystemTheme::mica() const
-{
-    return _micaSupported && _micaEnabled;
-}
-
-/*****************************************************
-函数名称：void SystemTheme::applySystemPalette()
-入口参数：无
-出口参数：无
-函数功能：从系统调色板重新计算生效深色并广播变化
-*****************************************************/
-void SystemTheme::applySystemPalette()
-{
-    const QPalette palette = QGuiApplication::palette();
-    const bool systemDark = palette.color(QPalette::Window).lightness() < 128;
-
-    QColor accentColor = palette.color(QPalette::Accent);
-    if (!accentColor.isValid())
+    if (screen == nullptr)
     {
-        accentColor = QColor(QString::fromLatin1(kDefaultAccentColor));
+        screen = QGuiApplication::primaryScreen();
     }
-
-    const bool darkBefore = isDark();
-    const bool accentBefore = _accent != accentColor;
-
-    _systemDark = systemDark;
-    _accent = accentColor;
-
-    if (accentBefore)
-    {
-        emit accentChanged();
-    }
-    if (darkBefore != isDark())
-    {
-        emit darkChanged();
-    }
+    return screen != nullptr ? screen->availableGeometry() : QRect();
 }

@@ -146,6 +146,8 @@ public:
     Q_INVOKABLE void updateSelection(int start, int end);
     // 按稳定文档块标识返回字符位置，未找到返回 -1。
     Q_INVOKABLE int blockPosition(int blockId) const;
+    // 返回字符范围内各记录方向标签（[RX]/[TX]）的位置，供视图绘制圆角徽标。
+    Q_INVOKABLE QVariantList directionTags(int from, int to) const;
     // 按当前记录与显示选项重新绘制文档。
     Q_INVOKABLE void rerender();
 

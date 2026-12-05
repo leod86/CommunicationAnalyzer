@@ -45,7 +45,9 @@ Item {
     T.ToolTip {
         id: bubble
         parent: hoverTip.target
+        // 目标的下拉弹出层展开时不显示，避免与下拉列表重叠。
         visible: hoverTip.targetHovered && hoverTip.text !== ""
+                 && !(hoverTip.target && hoverTip.target.popupVisible === true)
         delay: hoverTip.delay
         text: hoverTip.text
         x: parent ? (parent.width - width) / 2 : 0
@@ -74,7 +76,8 @@ Item {
             border.color: Theme.cardBorder
         }
 
-        // 限制宽度，过长文字自动换行。
-        width: Math.min(implicitWidth, 420)
+        // T.ToolTip 没有默认隐式尺寸，按文字计算；限制宽度，过长文字自动换行。
+        implicitWidth: Math.min(contentItem.implicitWidth + leftPadding + rightPadding, 420)
+        implicitHeight: contentItem.implicitHeight + topPadding + bottomPadding
     }
 }

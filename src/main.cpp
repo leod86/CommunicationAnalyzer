@@ -22,6 +22,8 @@ int main(int argc, char* argv[])
 {
     // 文字改用系统原生渲染（GDI/DirectWrite 提示与 ClearType），默认的距离场渲染在 100% 缩放下发虚。
     QQuickWindow::setTextRenderType(QQuickWindow::NativeTextRendering);
+    // 场景图用 OpenGL：D3D11 交换链在 DWM 系统背景（Mica 等）上会留下一块不透明区域，背景显示不全。
+    QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
     QGuiApplication application(argc, argv);
     // 应用名决定 QSettings 存储位置，沿用旧版本的 CommunicationAnalyzer/CommunicationAnalyzer，保留用户配置。
     QCoreApplication::setApplicationName(QStringLiteral("CommunicationAnalyzer"));
@@ -33,7 +35,7 @@ int main(int argc, char* argv[])
     QQuickStyle::setStyle(QStringLiteral("Basic"));
 
     // 连接控制单例在创建 QML 引擎前构造，QML 单例取同一实例。
-    ConnectionController connectionController;
+    ConnectionController connectionController(&application);
 
     // 收发记录单例同样提前构造，并把通道收发数据交给它显示。
     TrafficController trafficController(&application);

@@ -1,27 +1,27 @@
-// 左侧导航栏：顶部主功能入口，底部设置与关于，支持折叠为窄栏。
+// 左侧导航栏：仿 Win顺 设置窗口分类列表。项左右内缩 12、顶部留 8、项间距 4；顶部为页面节点，底部为页脚节点
+// （设置、关于）；宽度按显示模式切换：1 最小（隐藏）、2 紧凑（60）、3 展开（236），切换时宽度动画 255ms。
 pragma ComponentBehavior: Bound
 
 import QtQuick
 import App
 
-Rectangle {
+Item {
     id: navRail
 
     // 当前选中项下标（对应 StackLayout 的 index）。
     property int currentIndex: 0
-    // 是否折叠为窄栏。
-    property bool compact: false
-    // 导航项模型：glyph 图标码点，label 文本，侧边栏底部项单独列出。
+    // 显示模式：1 最小，2 紧凑，3 展开。
+    property int displayMode: 2
+    // 页面节点模型：glyph 图标码点，label 文本。
     property var topModel: []
-    // 底部导航项模型（设置、关于）。
-    property var bottomModel: []
     // 选中项变化信号。
     signal itemSelected(int index)
-    // 折叠状态变化信号。
-    signal compactToggled()
 
-    implicitWidth: compact ? Theme.navCompactWidth : Theme.navWidth
-    color: Theme.background
+    readonly property bool compact: displayMode !== 3
+    readonly property int targetWidth: displayMode === 1 ? 0 : (displayMode === 2 ? Theme.navCompactWidth : Theme.navWidth)
+
+    implicitWidth: targetWidth
+    clip: true
 
     Behavior on implicitWidth {
         NumberAnimation {
@@ -30,22 +30,14 @@ Rectangle {
         }
     }
 
-    // 分隔线。
-    Rectangle {
-        anchors.right: parent.right
-        width: 1
-        height: parent.height
-        color: Theme.cardBorder
-        // Mica 下导航与内容共用背景，不画分隔线。
-        visible: !Theme.mica
-    }
-
     Column {
         id: topColumn
         anchors.top: parent.top
-        anchors.topMargin: 8
         anchors.left: parent.left
         anchors.right: parent.right
+        anchors.topMargin: 8
+        anchors.leftMargin: 12
+        anchors.rightMargin: 12
         spacing: 4
 
         Repeater {
@@ -63,12 +55,15 @@ Rectangle {
         }
     }
 
+    // 页脚节点。
     Column {
         id: bottomColumn
         anchors.bottom: parent.bottom
-        anchors.bottomMargin: 8
         anchors.left: parent.left
         anchors.right: parent.right
+        anchors.bottomMargin: 12
+        anchors.leftMargin: 12
+        anchors.rightMargin: 12
         spacing: 4
 
         NavItem {
@@ -87,15 +82,6 @@ Rectangle {
             label: qsTr("关于")
             selected: navRail.currentIndex === navRail.topModel.length + 1
             onClicked: navRail.itemSelected(navRail.topModel.length + 1)
-        }
-
-        // 折叠按钮。
-        NavItem {
-            width: bottomColumn.width
-            compact: navRail.compact
-            glyph: navRail.compact ? Icons.chevronRight : Icons.chevronLeft
-            label: qsTr("折叠")
-            onClicked: navRail.compactToggled()
         }
     }
 }

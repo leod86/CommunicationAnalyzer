@@ -1,4 +1,5 @@
-// 分段选择器：水平分段按钮组，选中段为 selection 底色。
+// 分段选择：仿 Win顺 ScopeTabs（带轨道样式）。圆角 8 的浅灰轨道内边距 3，各段高 28、间距 2、
+// 文字左右各留 12；当前段为 ChipActive 底、1 像素描边、圆角 6，悬停段为浅色底。
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -7,81 +8,61 @@ import App
 Rectangle {
     id: segmented
 
-    // 分段文本列表。
-    property var items: []
-    // 当前选中下标。
-    property int currentIndex: 0
-    // 分段文字字号。
-    property int fontSize: Theme.fontBody
-    // 选中下标变化信号。
+    // 各段文字。
+    property var labels: []
+    // 当前段下标。
+    property int current: 0
+    // 段高。
+    property int tabHeight: 28
+
+    // 点击某段时发出。
     signal activated(int index)
 
-    // 自然宽度：每段按文字宽度计算；实际宽度由外部决定时各段平分。
-    implicitWidth: layout.naturalWidth + 4
-    implicitHeight: Theme.controlHeight
-    radius: Theme.radiusControl
-    color: Theme.control
-    border.width: 1
-    border.color: Theme.controlBorder
+    implicitWidth: row.implicitWidth + 6
+    implicitHeight: tabHeight + 6
+    radius: Theme.radiusLargeCard
+    color: Theme.track
 
     Row {
-        id: layout
-        anchors.fill: parent
-        anchors.margins: 2
+        id: row
+        x: 3
+        y: 3
         spacing: 2
 
-        // 各段按文字计算的自然宽度之和。
-        property real naturalWidth: 0
-
-        // 汇总各段自然宽度。
-        function updateNaturalWidth() {
-            let total = 0
-            for (let i = 0; i < children.length; ++i) {
-                if (children[i].naturalWidth !== undefined)
-                    total += children[i].naturalWidth
-            }
-            naturalWidth = total + spacing * Math.max(0, segmented.items.length - 1)
-        }
-
         Repeater {
-            model: segmented.items
-            delegate: Rectangle {
-                id: segment
+            model: segmented.labels
+
+            Rectangle {
+                id: tab
                 required property int index
-                required property var modelData
-                readonly property real naturalWidth: Math.max(64, segmentText.implicitWidth + 20)
-                // 按自然宽度占比分配实际宽度，空间不足时各段等比缩小并省略文字。
-                width: layout.naturalWidth > 0
-                       ? naturalWidth * (layout.width - layout.spacing * Math.max(0, segmented.items.length - 1))
-                         / (layout.naturalWidth - layout.spacing * Math.max(0, segmented.items.length - 1))
-                       : naturalWidth
-                onNaturalWidthChanged: layout.updateNaturalWidth()
-                Component.onCompleted: layout.updateNaturalWidth()
-                height: layout.height
-                radius: Theme.radiusSmallControl
-                color: segmented.currentIndex === index ? Theme.selection
-                                                       : (segmentMouse.containsMouse ? Theme.hover : "transparent")
+                required property string modelData
+                readonly property bool active: index === segmented.current
+
+                width: Math.ceil(label.implicitWidth) + 24
+                height: segmented.tabHeight
+                radius: Theme.radiusCard
+                color: active ? Theme.chipActive : (tabMouse.containsMouse ? Theme.basicHoverAlpha : "transparent")
+                border.width: active ? 1 : 0
+                border.color: Theme.chipBorder
+
+                Behavior on color {
+                    ColorAnimation { duration: Theme.animFast }
+                }
 
                 Text {
-                    id: segmentText
+                    id: label
                     anchors.centerIn: parent
-                    width: Math.min(implicitWidth, segment.width - 8)
-                    elide: Text.ElideRight
-                    text: segment.modelData
+                    text: tab.modelData
                     font.family: Theme.fontFamily
-                    font.pixelSize: segmented.fontSize
-                    color: segmented.currentIndex === segment.index ? Theme.text : Theme.subtext
+                    font.pixelSize: Theme.fontBody
+                    color: tab.active || tabMouse.containsMouse ? Theme.text : Theme.subtext
                 }
 
                 MouseArea {
-                    id: segmentMouse
+                    id: tabMouse
                     anchors.fill: parent
                     hoverEnabled: true
-                    cursorShape: Qt.PointingHandCursor
-                    onClicked: {
-                        segmented.currentIndex = segment.index
-                        segmented.activated(segment.index)
-                    }
+                    onClicked: segmented.activated(tab.index)
                 }
             }
         }

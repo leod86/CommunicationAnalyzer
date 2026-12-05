@@ -101,6 +101,7 @@ set(APP_QML_FILES
     src/qml/Main.qml
     src/qml/Theme.qml
     src/qml/Icons.qml
+    src/qml/SendHistory.qml
     src/qml/controls/BleCharacteristicPopup.qml
     src/qml/controls/CaptionButton.qml
     src/qml/controls/Card.qml
@@ -116,13 +117,18 @@ set(APP_QML_FILES
     src/qml/controls/InputBox.qml
     src/qml/controls/NavItem.qml
     src/qml/controls/NavRail.qml
-    src/qml/controls/ProtocolPanel.qml
+    src/qml/controls/Pivot.qml
+    src/qml/controls/SplitGrip.qml
     src/qml/controls/Segmented.qml
+    src/qml/controls/SettingsSection.qml
+    src/qml/controls/ProtocolPanel.qml
     src/qml/controls/SettingRow.qml
+    src/qml/controls/HistoryInputBox.qml
     src/qml/controls/MultiSendPanel.qml
     src/qml/controls/SingleSendPanel.qml
     src/qml/controls/ThinScrollBar.qml
     src/qml/controls/TitleBar.qml
+    src/qml/controls/ToggleButton.qml
     src/qml/controls/ToggleSwitch.qml
     src/qml/controls/ToolToggle.qml
     src/qml/controls/TrafficSearchPanel.qml
@@ -139,10 +145,22 @@ foreach(qml_file IN LISTS APP_QML_FILES)
     set_source_files_properties(${qml_file} PROPERTIES QT_RESOURCE_ALIAS "${qml_alias}")
 endforeach()
 
+# 图标字体与 ElaMica 背景图（取自 ElaWidgetTools，MIT 许可），资源路径为 /qt/qml/App/assets/。
+set(APP_QML_ASSETS
+    src/qml/assets/ElaAwesome.ttf
+    src/qml/assets/MicaDark.png
+    src/qml/assets/MicaLight.png
+)
+foreach(asset_file IN LISTS APP_QML_ASSETS)
+    string(REPLACE "src/qml/" "" asset_alias "${asset_file}")
+    set_source_files_properties(${asset_file} PROPERTIES QT_RESOURCE_ALIAS "${asset_alias}")
+endforeach()
+
 # QML 单例必须在 qt_add_qml_module 处理 QML_FILES 之前声明，qmldir 才会带上 singleton 标记。
 set_source_files_properties(
     src/qml/Theme.qml
     src/qml/Icons.qml
+    src/qml/SendHistory.qml
     PROPERTIES QT_QML_SINGLETON_TYPE TRUE
 )
 
@@ -153,6 +171,7 @@ qt_add_qml_module(CommunicationAnalyzer
     IMPORTS QtQuick
     QtQuick.Controls
     QML_FILES ${APP_QML_FILES}
+    RESOURCES ${APP_QML_ASSETS}
     SOURCES
         src/platform/SystemTheme.cpp
         src/platform/SystemTheme.h

@@ -1,15 +1,15 @@
-// 连接工具栏：传输方式、端口、串口参数、断帧时间、刷新与连接控制。
+// 连接工具栏：位于页面区顶部、与页面内容左对齐，控件间距 6，窄时自动换行。依次为传输方式、端口、
+// 波特率、数据位、校验位、停止位、分隔线、刷新、BLE 特征与连接开关，所有页面可见。
 pragma ComponentBehavior: Bound
 
 import QtQuick
-import QtQuick.Layouts
 import App
 
 Item {
     id: connectionBar
 
     // 工具栏高度。
-    implicitHeight: 44
+    implicitHeight: barFlow.implicitHeight
     // 当前是否为 BLE 传输方式。
     readonly property bool bleMode: Connection.transport === 1
     // 连接后锁定硬件参数。
@@ -39,44 +39,22 @@ Item {
         return -1
     }
 
-    /*****************************************************
-    函数名称：commitFrameTimeout()
-    入口参数：无
-    出口参数：无
-    函数功能：提交断帧时间输入，非法输入回填当前生效值
-    *****************************************************/
-    function commitFrameTimeout() {
-        const value = parseInt(frameTimeoutInput.text)
-        if (!isNaN(value))
-            Connection.frameTimeout = value
-        frameTimeoutInput.text = Connection.frameTimeout
-    }
-
-    // 工具栏底部细分隔线。
-    Rectangle {
+    // 按宽度自动换行，窗口变窄时控件折到下一行而不是被截断。
+    Flow {
+        id: barFlow
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.bottom: parent.bottom
-        height: 1
-        color: Theme.cardBorder
-    }
+        anchors.top: parent.top
+        spacing: 6
 
-    RowLayout {
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.verticalCenter: parent.verticalCenter
-        anchors.leftMargin: 12
-        anchors.rightMargin: 12
-        spacing: 8
-
-        // 传输方式：仅有 BLE 通道时可选。
+        // 传输方式：始终显示，无 BLE 通道时只有“串口”一项。
         ChoiceBox {
             id: transportBox
 
-            visible: Connection.bleAvailable
-            Layout.preferredWidth: 76
-            Layout.preferredHeight: Theme.controlHeight
-            model: [{ text: qsTr("串口"), value: 0 }, { text: qsTr("BLE"), value: 1 }]
+            width: 76
+            height: Theme.controlHeight
+            model: Connection.bleAvailable ? [{ text: qsTr("串口"), value: 0 }, { text: qsTr("BLE"), value: 1 }]
+                                           : [{ text: qsTr("串口"), value: 0 }]
             textRole: "text"
             valueRole: "value"
             currentIndex: Connection.transport
@@ -88,8 +66,8 @@ Item {
         ChoiceBox {
             id: portBox
 
-            Layout.preferredWidth: connectionBar.bleMode ? 240 : 140
-            Layout.preferredHeight: Theme.controlHeight
+            width: 140
+            height: Theme.controlHeight
             popupMinWidth: connectionBar.bleMode ? 360 : 0
             model: Connection.ports
             textRole: "text"
@@ -104,8 +82,8 @@ Item {
         // 波特率。
         ChoiceBox {
             visible: !connectionBar.bleMode
-            Layout.preferredWidth: 96
-            Layout.preferredHeight: Theme.controlHeight
+            width: 96
+            height: Theme.controlHeight
             model: Connection.baudRates
             currentIndex: Connection.baudRates.indexOf(Connection.baudRate)
             enabled: !connectionBar.locked
@@ -115,8 +93,8 @@ Item {
         // 数据位。
         ChoiceBox {
             visible: !connectionBar.bleMode
-            Layout.preferredWidth: 72
-            Layout.preferredHeight: Theme.controlHeight
+            width: 72
+            height: Theme.controlHeight
             model: Connection.dataBitsOptions
             textRole: "text"
             valueRole: "value"
@@ -129,8 +107,8 @@ Item {
         // 校验位。
         ChoiceBox {
             visible: !connectionBar.bleMode
-            Layout.preferredWidth: 96
-            Layout.preferredHeight: Theme.controlHeight
+            width: 96
+            height: Theme.controlHeight
             model: Connection.parityOptions
             textRole: "text"
             valueRole: "value"
@@ -143,8 +121,8 @@ Item {
         // 停止位。
         ChoiceBox {
             visible: !connectionBar.bleMode
-            Layout.preferredWidth: 56
-            Layout.preferredHeight: Theme.controlHeight
+            width: 56
+            height: Theme.controlHeight
             model: Connection.stopBitsOptions
             textRole: "text"
             valueRole: "value"
@@ -154,41 +132,16 @@ Item {
             onActivated: Connection.stopBits = currentValue
         }
 
-        // 竖分隔线。
-        Rectangle {
-            Layout.preferredWidth: 1
-            Layout.preferredHeight: 20
-            Layout.alignment: Qt.AlignVCenter
-            color: Theme.cardBorder
-        }
-
-        // 断帧等待时间，单位毫秒。
+        // 分隔线：1 像素细线，高为工具栏的 60%。
         Item {
-            Layout.preferredWidth: 58
-            Layout.preferredHeight: Theme.controlHeight
+            width: 1
+            height: Theme.controlHeight
 
-            InputBox {
-                id: frameTimeoutInput
-
-                anchors.fill: parent
-                rightPadding: 24
-                horizontalAlignment: TextInput.AlignLeft
-                font.pixelSize: Theme.fontCaption
-                validator: IntValidator { bottom: 1; top: 5000 }
-                // 纯数字输入，Windows 下同时关闭输入法候选窗。
-                inputMethodHints: Qt.ImhDigitsOnly
-                onEditingFinished: connectionBar.commitFrameTimeout()
-            }
-
-            // 单位后缀。
-            Text {
-                anchors.right: parent.right
-                anchors.rightMargin: 6
-                anchors.verticalCenter: parent.verticalCenter
-                text: "ms"
-                font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontCaption
-                color: Theme.faint
+            Rectangle {
+                anchors.centerIn: parent
+                width: 1
+                height: parent.height * 0.6
+                color: Theme.basicBorderDeep
             }
         }
 
@@ -196,10 +149,10 @@ Item {
         IconButton {
             id: refreshButton
 
-            Layout.preferredWidth: 32
-            Layout.preferredHeight: Theme.controlHeight
+            width: 34
+            height: 32
             glyph: Icons.refresh
-            glyphSize: 16
+            glyphSize: 17
             enabled: !connectionBar.locked
             onClicked: Connection.refresh()
         }
@@ -209,27 +162,22 @@ Item {
             id: bleCharacteristicButton
 
             visible: connectionBar.bleMode
-            Layout.preferredWidth: 32
-            Layout.preferredHeight: Theme.controlHeight
+            width: 32
+            height: 32
             glyph: Icons.listTree
             glyphSize: 16
             enabled: connectionBar.locked && connectionBar.bleMode
             onClicked: blePopup.opened ? blePopup.close() : blePopup.open()
         }
 
-        // 弹性占位：参数控件靠左排列，连接按钮固定在最右侧。
-        Item {
-            Layout.fillWidth: true
-        }
-
-        // 连接开关。
-        FlatButton {
+        // 连接开关：已连接时为主色选中态。
+        ToggleButton {
             id: connectionButton
 
-            Layout.preferredWidth: 80
-            Layout.preferredHeight: Theme.controlHeight
+            width: 80
+            height: 32
             text: Connection.connected ? qsTr("已连接") : qsTr("连接")
-            accent: Connection.connected
+            toggled: Connection.connected
             enabled: Connection.connected || Connection.ports.length > 0
             onClicked: Connection.toggleConnection()
         }
@@ -239,11 +187,6 @@ Item {
     HoverTip {
         target: portBox
         text: connectionBar.portTip
-    }
-
-    HoverTip {
-        target: frameTimeoutInput
-        text: qsTr("断帧等待时间")
     }
 
     HoverTip {
@@ -273,13 +216,5 @@ Item {
             if (bleCharacteristicButton.enabled)
                 blePopup.open()
         }
-
-        function onFrameTimeoutChanged() {
-            if (!frameTimeoutInput.activeFocus)
-                frameTimeoutInput.text = Connection.frameTimeout
-        }
     }
-
-    // 首次显示时回填已保存的断帧时间。
-    Component.onCompleted: frameTimeoutInput.text = Connection.frameTimeout
 }
