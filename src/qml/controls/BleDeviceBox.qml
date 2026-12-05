@@ -2,6 +2,7 @@
 // 框内显示当前设备名（已连接时为已连接设备，未连接时为上次选择的设备）；展开后列出持续扫描到的设备，
 // 列表随扫描实时更新（展开期间保持已有条目顺序，只刷新信号强度并追加新设备），点击条目即连接该设备。
 // 悬停展开/离开收起与 ChoiceBox 一致，受 UiSettings.hoverOpenDropdown 控制。
+// 未连接时（启动、切换到 BLE、断开或连接失败后）自动展开列表；自动展开的列表在鼠标进入前不随离开收起。
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -19,6 +20,8 @@ T.AbstractButton {
     property bool popupHovered: false
     // 悬停自动展开是否可用：鼠标仍在框内时收起后不再自动展开，移出后恢复。
     property bool hoverOpenArmed: true
+    // 列表是自动展开的且鼠标尚未进入，此时不做离开自动收起。
+    property bool autoOpened: false
     // 弹出项高度。
     readonly property int itemHeight: 36
 
@@ -78,6 +81,17 @@ T.AbstractButton {
     }
 
     /*****************************************************
+    函数名称：requestAutoOpen()
+    入口参数：无
+    出口参数：无
+    函数功能：可见、可用且未连接时，稍后自动展开设备列表（等窗口与布局就绪）
+    *****************************************************/
+    function requestAutoOpen() {
+        if (control.visible && control.enabled && !Connection.connected)
+            autoOpenTimer.restart()
+    }
+
+    /*****************************************************
     函数名称：connectTo(deviceId)
     入口参数：deviceId为设备编号
     出口参数：无
@@ -101,8 +115,26 @@ T.AbstractButton {
     onHoveredChanged: {
         if (!hovered)
             hoverOpenArmed = true
+        else
+            autoOpened = false
     }
     onClicked: devicePopup.visible ? devicePopup.close() : devicePopup.open()
+    onVisibleChanged: requestAutoOpen()
+    // 断开或连接失败后选择框重新可用。
+    onEnabledChanged: requestAutoOpen()
+    Component.onCompleted: requestAutoOpen()
+
+    // 自动展开延时：等窗口显示、布局完成后再弹出。
+    Timer {
+        id: autoOpenTimer
+        interval: 300
+        onTriggered: {
+            if (control.visible && control.enabled && !Connection.connected && !devicePopup.visible) {
+                control.autoOpened = true
+                devicePopup.open()
+            }
+        }
+    }
 
     TextMetrics {
         id: nameMetrics
@@ -122,6 +154,7 @@ T.AbstractButton {
     Timer {
         interval: 350
         running: UiSettings.hoverOpenDropdown && devicePopup.visible && !control.hovered && !control.popupHovered
+                 && !control.autoOpened
         onTriggered: devicePopup.close()
     }
 
@@ -183,6 +216,7 @@ T.AbstractButton {
             control.syncDevices()
         }
         onClosed: {
+            control.autoOpened = false
             control.popupHovered = false
             if (control.hovered)
                 control.hoverOpenArmed = false
@@ -202,7 +236,12 @@ T.AbstractButton {
         contentItem: Column {
             // 跟踪鼠标是否在弹出层内，用于离开后自动收起。
             HoverHandler {
-                onHoveredChanged: control.popupHovered = hovered
+                onHoveredChanged: {
+                    control.popupHovered = hovered
+                    // 鼠标进入过列表后恢复离开自动收起。
+                    if (hovered)
+                        control.autoOpened = false
+                }
             }
 
             // 扫描状态：小字次要色。

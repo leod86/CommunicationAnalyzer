@@ -15,6 +15,7 @@
 | `src/viewmodels/` | 暴露给 QML 的页面后端 |
 | `src/views/` | C++ 自绘 QML 控件：`TrafficTextView`（收发记录正文） |
 | `src/stress/` | 压力测试注入器 `StressRunner`，仅 `COMMUNICATION_ANALYZER_STRESS=ON` 时编译，见 docs/TESTING.md |
+| `resources/` | 程序图标 `app.ico`（16~256 px，深色终端样式：绿/蓝标签 + 灰色数据条 + 光标；16~24 px 为简化的三行版本）与 `app.rc`（IDI_ICON1，供 exe、窗口与任务栏）；安装包图标经 `CPACK_WIX_PRODUCT_ICON` 引用 |
 | `src/qml/` | QML 模块 `App`：`Main.qml`、`Theme.qml`、`Icons.qml`、`controls/`、`pages/` |
 
 ## QML 模块 `App`
@@ -62,7 +63,7 @@
 - 串口监视页自上而下：显示工具栏 → 收发记录（透明底）与功能面板（自绘停靠布局 `dockArea`，非 SplitView：收发记录占满面板以外空间，面板尺寸夹在最小尺寸与“区域 − 收发记录最小尺寸”之间，最小宽度 320、最小高度按单条发送面板内容计算，避免控件重叠；`SplitGrip` 手柄拖动；最下方固定功能切换条 `switchBar`：Pivot 切换单条发送/多字符串发送/报文搜索/协议解析（折叠时点标签展开、再点当前页折叠），右侧折叠按钮与底部/右侧位置切换按钮；面板在右侧时顶部只显示当前功能标题，状态存 `layout/sidePanelCollapsed`、`layout/sidePanelRight`、`layout/bottomPanelHeight`、`layout/sidePanelWidth`）→ 单行状态栏。连接栏、显示工具栏、单条发送第二行均为 Flow，窗口变窄时换行不截断。
 - 发送历史：`SendHistory.qml` 单例（文本/HEX 各 50 条，存 `sendHistory/text`、`sendHistory/hex`），单条发送与多字符串发送都会记录；`HistoryInputBox` 输入时匹配弹出，可逐条删除。
 - 界面交互设置：`UiSettings.qml` 单例（QtCore Settings，`ui/` 分组）：`hoverOpenDropdown`（悬停展开下拉，默认开，ChoiceBox/BleDeviceBox 读取）、`collapsePanelOnLogClick`（点击收发记录折叠功能面板，默认关，TrafficView `areaPressed` 触发）、`infoBarPosition`（提示位置 0 左上/1 右上/2 左下/3 右下）、`followSystemAccent`（默认开：主色取 `SystemTheme.systemAccentLight/Dark`，即注册表 Explorer\Accent\AccentPalette 的 Dark1/Light2，程序回到前台时重读）、`accentIndex`（关闭跟随后的自选主题色，对应 `Theme.accentPresets`；primaryHover/Press 由主色推算）。设置页按 外观/交互/通知 分区，分区标题为小字。
-- BLE 设备选择：BLE 模式下端口框换成 `BleDeviceBox`（宽度随设备名自适应），后台持续扫描；展开列表实时更新（展开期间保持条目顺序），点击设备即设为当前并连接。
+- BLE 设备选择：BLE 模式下端口框换成 `BleDeviceBox`（宽度随设备名自适应），后台持续扫描；展开列表实时更新（展开期间保持条目顺序），点击设备即设为当前并连接；未连接时（启动、切换到 BLE、断开或连接失败后）自动展开列表，鼠标进入前不随离开收起。
 - 信息栏提示在页面区左上角自上而下排列。
 - 更新：`Updater.checkManually()`（关于页“检查更新”按钮）忽略已跳过版本，结果经 `notice` 信号显示在信息栏；`checking` 属性表示检查中。
 - 中央页面区：同 Win顺，页面直接铺在窗口背景上，不画外框。

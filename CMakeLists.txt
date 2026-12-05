@@ -107,6 +107,8 @@ target_link_libraries(CommunicationAnalyzer PRIVATE
 
 if(WIN32)
     target_link_libraries(CommunicationAnalyzer PRIVATE dwmapi)
+    # 程序图标（exe、窗口与任务栏）。
+    target_sources(CommunicationAnalyzer PRIVATE resources/app.rc)
 endif()
 
 target_compile_definitions(CommunicationAnalyzer PRIVATE
@@ -280,6 +282,7 @@ set(CPACK_WIX_UPGRADE_GUID "F6E4B037-4441-4097-8FAB-C50C9F8B1168")
 set(CPACK_WIX_CULTURES "zh-cn")
 set(CPACK_WIX_UI_REF "WixUI_InstallDir")
 set(CPACK_WIX_PROGRAM_MENU_FOLDER "通讯协议分析仪")
+set(CPACK_WIX_PRODUCT_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/app.ico")
 set(CPACK_WIX_PROPERTY_ARPURLINFOABOUT
     "https://github.com/${COMMUNICATION_ANALYZER_UPDATE_REPOSITORY}"
 )
