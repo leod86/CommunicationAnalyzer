@@ -12,6 +12,10 @@
 #include "viewmodels/TrafficController.h"
 #include "viewmodels/TransmitController.h"
 
+#ifdef COMMUNICATION_ANALYZER_STRESS
+#include "stress/StressRunner.h"
+#endif
+
 /*****************************************************
 函数名称：int main(int argc, char *argv[])
 入口参数：argc为参数数量，argv为参数列表
@@ -30,6 +34,14 @@ int main(int argc, char* argv[])
     QGuiApplication::setApplicationDisplayName(QStringLiteral("通讯协议分析仪"));
     QCoreApplication::setOrganizationName(QStringLiteral("CommunicationAnalyzer"));
     QCoreApplication::setApplicationVersion(QStringLiteral(COMMUNICATION_ANALYZER_VERSION));
+#ifdef COMMUNICATION_ANALYZER_STRESS
+    // 压力测试时改用独立的设置分组，避免改动正式程序的注册表设置。
+    const bool stressMode = !qEnvironmentVariableIsEmpty("CA_STRESS");
+    if (stressMode)
+    {
+        QCoreApplication::setApplicationName(QStringLiteral("CommunicationAnalyzer-Stress"));
+    }
+#endif
 
     // 控件基础样式固定为 Basic，外观全部由 Theme 令牌和自绘控件决定。
     QQuickStyle::setStyle(QStringLiteral("Basic"));
@@ -67,6 +79,17 @@ int main(int argc, char* argv[])
     }
 
     // 界面显示后检查更新，避免网络请求阻塞程序首帧。
+#ifdef COMMUNICATION_ANALYZER_STRESS
+    // 压力测试：启动注入器，跳过更新检查。
+    if (stressMode)
+    {
+        auto* stressRunner = new StressRunner(&engine, &connectionController, &trafficController,
+                                              &protocolController, &rtcmController, &application);
+        stressRunner->start();
+        return application.exec();
+    }
+#endif
+
     QTimer::singleShot(0, &updateManager, [&updateManager]() {
         updateManager.checkForUpdates();
     });

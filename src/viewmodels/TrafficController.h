@@ -7,7 +7,6 @@
 #include <QList>
 #include <QObject>
 #include <QQmlEngine>
-#include <QQuickTextDocument>
 #include <QString>
 #include <QStringDecoder>
 #include <QUrl>
@@ -22,7 +21,7 @@ class TrafficHighlighter;
 
 /*****************************************************
 类名称：TrafficController
-类功能：持有收发历史记录，按显示选项把记录追加到 QML 文本控件的文档中，
+类功能：持有收发历史记录与显示文档，按显示选项把记录追加到文档中（由 TrafficTextView 显示），
         提供清除、日志、暂停滚动、速率与选中字数统计以及报文搜索定位
 *****************************************************/
 class TrafficController final : public QObject
@@ -61,6 +60,8 @@ class TrafficController final : public QObject
     Q_PROPERTY(bool dark READ dark WRITE setDark NOTIFY darkChanged FINAL)
     // 正文颜色，由 QML 绑定 Theme.text，变化时重绘。
     Q_PROPERTY(QColor textColor READ textColor WRITE setTextColor NOTIFY textColorChanged FINAL)
+    // 显示文档（QTextDocument），交给 TrafficTextView 绘制。
+    Q_PROPERTY(QObject* document READ document CONSTANT FINAL)
 
 public:
     // 返回 QML 单例使用的唯一实例。
@@ -132,8 +133,8 @@ public:
     // 设置正文颜色并重绘。
     void setTextColor(const QColor& textColor);
 
-    // 把 QML 文本控件的文档交给本控制器追加内容。
-    Q_INVOKABLE void attachDocument(QQuickTextDocument* quickDocument);
+    // 返回显示文档。
+    QObject* document() const;
     // 清空显示记录、搜索状态与收发统计。
     Q_INVOKABLE void clear();
     // 在指定目录新建日志文件并开始记录，失败时提示并保持关闭。
@@ -146,8 +147,6 @@ public:
     Q_INVOKABLE void updateSelection(int start, int end);
     // 按稳定文档块标识返回字符位置，未找到返回 -1。
     Q_INVOKABLE int blockPosition(int blockId) const;
-    // 返回字符范围内各记录方向标签（[RX]/[TX]）的位置，供视图绘制圆角徽标。
-    Q_INVOKABLE QVariantList directionTags(int from, int to) const;
     // 按当前记录与显示选项重新绘制文档。
     Q_INVOKABLE void rerender();
 
@@ -232,6 +231,8 @@ private:
     void rehighlightSearch();
     // 按当前记录与显示选项重绘文档。
     void renderAll();
+    // 把待显示的记录在一个编辑块内一次性插入文档，并发出一次 appended。
+    void flushPending();
     // 追加一帧记录到文档，按显示过滤与暂停滚动状态处理。
     void appendRecord(const TrafficRecord& record);
     // 按普通、HEX 或 HEX 对照模式把一帧记录插入文档末尾。
@@ -251,14 +252,16 @@ private:
     // 返回当前是否处于搜索保持状态。
     bool searchActive() const;
 
-    QQuickTextDocument* _quickDocument{nullptr}; // QML 文本控件的文档包装
-    QTextDocument* _document{nullptr};           // 实际操作的文本文档
+    QTextDocument* _document{nullptr};           // 显示文档
     TrafficHighlighter* _highlighter{nullptr};   // 搜索关键字高亮器
     QTimer* _searchTimer{nullptr};               // 搜索防抖计时器
     QTimer* _rateTimer{nullptr};                 // 速率刷新计时器
+    QTimer* _flushTimer{nullptr};                // 待显示记录的批量刷新计时器
+    QTimer* _rerenderTimer{nullptr};             // 重绘合并计时器：同一轮事件内的多次选项变化只重绘一次
     QFile* _logFile{nullptr};                    // 日志文件
 
     QList<TrafficRecord> _records;      // 收发历史记录
+    QList<QPair<TrafficRecord, DisplayContent>> _pendingDisplay; // 等待批量插入文档的记录
     qsizetype _recordBytes{0};          // 历史记录累计字节数
     QStringDecoder _rxTextDecoder;      // 接收方向有状态文本解码器
     QStringDecoder _txTextDecoder;      // 发送方向有状态文本解码器

@@ -1,5 +1,6 @@
-// 信息栏宿主：仿 ElaMessageBar（TopLeft 策略）。每条提示高 60，从左侧滑入（350ms InOutSine）到距左 20、
-// 距顶 20 处，新提示排在旧提示下方（间距 15）；底部倒计时条走完后淡出（300ms）并让其余提示归位。
+// 信息栏宿主：仿 ElaMessageBar。每条提示高 60，按 position 停靠在四角之一（距边 20），从所在一侧滑入
+// （350ms InOutSine）；停靠顶部时新提示排在旧提示下方，停靠底部时排在上方（间距 15）；
+// 底部倒计时条走完后淡出（300ms）并让其余提示归位。
 // 配色固定取 Ela 的四种类型色，不随主题变化，仅描边区分浅色/深色。
 pragma ComponentBehavior: Bound
 
@@ -11,6 +12,10 @@ Item {
 
     // 默认显示时长（毫秒），与旧版连接提示一致。
     property int defaultTimeout: 2500
+    // 停靠位置：0 左上，1 右上，2 左下，3 右下。
+    property int position: 0
+    readonly property bool alignRight: position === 1 || position === 3
+    readonly property bool alignBottom: position === 2 || position === 3
     // 提示条左边距、顶边距与条间距（Ela 为 20/20/15）。
     readonly property int horizontalMargin: 20
     readonly property int topMargin: 20
@@ -130,9 +135,11 @@ Item {
                                  + Math.ceil(titleMetrics.advanceWidth) + Math.ceil(textMetrics.advanceWidth) + 2 * shadowWidth)
             height: host.barHeight
             z: 1000 + index
-            // 自上而下排列：下标越大越靠下。
-            y: host.topMargin + index * (host.barHeight + host.barSpacing)
-            x: settled ? host.horizontalMargin : -width
+            // 顶部停靠自上而下排列，底部停靠自下而上排列：下标越大离停靠边越远。
+            y: host.alignBottom ? host.height - host.topMargin - host.barHeight - index * (host.barHeight + host.barSpacing)
+                                : host.topMargin + index * (host.barHeight + host.barSpacing)
+            x: host.alignRight ? (settled ? host.width - width - host.horizontalMargin : host.width)
+                               : (settled ? host.horizontalMargin : -width)
 
             Behavior on x {
                 NumberAnimation { duration: 350; easing.type: Easing.InOutSine }

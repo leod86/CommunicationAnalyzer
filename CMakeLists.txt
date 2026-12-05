@@ -29,6 +29,12 @@ option(COMMUNICATION_ANALYZER_RUN_AFTER_BUILD
     ON
 )
 
+# 压力测试注入器：仅测试构建打开，正式构建不包含（用法见 docs/TESTING.md）。
+option(COMMUNICATION_ANALYZER_STRESS
+    "Build the stress test injector (enabled at run time by the CA_STRESS environment variable)"
+    OFF
+)
+
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -79,6 +85,18 @@ else()
     message(STATUS "BLE channel: disabled (Qt Bluetooth module not found)")
 endif()
 
+if(COMMUNICATION_ANALYZER_STRESS)
+    target_sources(CommunicationAnalyzer PRIVATE
+        src/stress/StressRunner.cpp
+        src/stress/StressRunner.h
+    )
+    target_compile_definitions(CommunicationAnalyzer PRIVATE COMMUNICATION_ANALYZER_STRESS=1)
+    if(WIN32)
+        target_link_libraries(CommunicationAnalyzer PRIVATE psapi)
+    endif()
+    message(STATUS "Stress test injector: enabled")
+endif()
+
 target_link_libraries(CommunicationAnalyzer PRIVATE
     Qt${QT_VERSION_MAJOR}::Network
     Qt${QT_VERSION_MAJOR}::SerialPort
@@ -102,7 +120,9 @@ set(APP_QML_FILES
     src/qml/Theme.qml
     src/qml/Icons.qml
     src/qml/SendHistory.qml
+    src/qml/UiSettings.qml
     src/qml/controls/BleCharacteristicPopup.qml
+    src/qml/controls/BleDeviceBox.qml
     src/qml/controls/CaptionButton.qml
     src/qml/controls/Card.qml
     src/qml/controls/CheckBox.qml
@@ -161,6 +181,7 @@ set_source_files_properties(
     src/qml/Theme.qml
     src/qml/Icons.qml
     src/qml/SendHistory.qml
+    src/qml/UiSettings.qml
     PROPERTIES QT_QML_SINGLETON_TYPE TRUE
 )
 
@@ -189,11 +210,13 @@ qt_add_qml_module(CommunicationAnalyzer
         src/viewmodels/TrafficController.h
         src/viewmodels/TransmitController.cpp
         src/viewmodels/TransmitController.h
+        src/views/TrafficTextView.cpp
+        src/views/TrafficTextView.h
 )
 
 
 # qmltyperegistrar 生成的注册代码按头文件名包含 platform、update 与 viewmodels 目录下的类型头文件。
-target_include_directories(CommunicationAnalyzer PRIVATE src/platform src/update src/viewmodels)
+target_include_directories(CommunicationAnalyzer PRIVATE src/platform src/update src/viewmodels src/views)
 
 set_target_properties(CommunicationAnalyzer PROPERTIES
     WIN32_EXECUTABLE TRUE

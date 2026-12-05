@@ -1,6 +1,6 @@
 // 选择框：仿 Win顺 ChoiceBox。高 32、圆角 4、1 像素描边，悬停换底色，展开时箭头翻转；
 // 弹出层圆角 8、内边距 4，选项高 36、圆角 4，当前项带 3x16 主色竖标记。
-// 鼠标停留后自动展开，离开框和弹出层后自动收起。
+// 鼠标停留后自动展开，离开框和弹出层后自动收起（可在设置中关闭，UiSettings.hoverOpenDropdown）。
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -33,7 +33,8 @@ T.ComboBox {
     Timer {
         id: hoverOpenTimer
         interval: 250
-        running: control.hovered && control.hoverOpenArmed && control.enabled && !control.popup.visible
+        running: UiSettings.hoverOpenDropdown && control.hovered && control.hoverOpenArmed && control.enabled
+                 && !control.popup.visible
         onTriggered: {
             if (control.count > 0)
                 control.popup.open()
@@ -43,7 +44,7 @@ T.ComboBox {
     // 鼠标离开选择框和弹出层一段时间后自动收起。
     Timer {
         interval: 350
-        running: control.popup.visible && !control.hovered && !control.popupHovered
+        running: UiSettings.hoverOpenDropdown && control.popup.visible && !control.hovered && !control.popupHovered
         onTriggered: control.popup.close()
     }
 

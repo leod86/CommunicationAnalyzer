@@ -278,10 +278,11 @@ Window {
                 function onNotice(kind, title, text) { infoBar.notify(kind, title, text) }
             }
 
-            // 信息栏宿主，覆盖页面区，提示从左下角滑入。
+            // 信息栏宿主，覆盖页面区，停靠位置取自设置（默认左上）。
             InfoBar {
                 id: infoBar
                 anchors.fill: parent
+                position: UiSettings.infoBarPosition
                 z: 1000
             }
         }
