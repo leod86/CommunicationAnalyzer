@@ -43,6 +43,44 @@ int readWindowsBuild()
 #endif
 }
 
+// 读取 Windows 强调色：优先取 Explorer\Accent 的 AccentPalette（8 个 RGBA，依次为 Light3、Light2、Light1、
+// Accent、Dark1、Dark2、Dark3 与保留色），浅色主题用 Dark1、深色主题用 Light2；没有调色板时用 DWM 的 AccentColor
+// （ABGR）推算。读取失败返回 false。
+bool readSystemAccent(QColor& lightThemeColor, QColor& darkThemeColor)
+{
+#ifdef Q_OS_WIN
+    BYTE palette[32]{};
+    DWORD size = sizeof(palette);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent",
+                     L"AccentPalette", RRF_RT_REG_BINARY, nullptr, palette, &size) == ERROR_SUCCESS
+        && size >= 28)
+    {
+        const auto colorAt = [&palette](int index) {
+            return QColor(palette[index * 4], palette[index * 4 + 1], palette[index * 4 + 2]);
+        };
+        lightThemeColor = colorAt(4);
+        darkThemeColor = colorAt(1);
+        return true;
+    }
+
+    DWORD accent = 0;
+    size = sizeof(accent);
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", L"AccentColor",
+                     RRF_RT_REG_DWORD, nullptr, &accent, &size) == ERROR_SUCCESS)
+    {
+        const QColor base(static_cast<int>(accent & 0xFF), static_cast<int>((accent >> 8) & 0xFF),
+                          static_cast<int>((accent >> 16) & 0xFF));
+        lightThemeColor = base.darker(115);
+        darkThemeColor = base.lighter(150);
+        return true;
+    }
+#else
+    Q_UNUSED(lightThemeColor);
+    Q_UNUSED(darkThemeColor);
+#endif
+    return false;
+}
+
 // 把设置值限制在合法范围内，越界时取默认值。
 int boundedValue(const QSettings& settings, const char* key, int defaultValue, int maximum)
 {
@@ -71,6 +109,68 @@ SystemTheme::SystemTheme(QObject* parent)
     const int fontId = QFontDatabase::addApplicationFont(QString::fromLatin1(kIconFontPath));
     const QStringList families = QFontDatabase::applicationFontFamilies(fontId);
     _iconFont = families.isEmpty() ? QStringLiteral("ElaAwesome") : families.first();
+
+    // 读取系统强调色；用户在系统设置中改色后切回本程序时重新读取。
+    readSystemAccent(_systemAccentLight, _systemAccentDark);
+    connect(qGuiApp, &QGuiApplication::applicationStateChanged, this, [this](Qt::ApplicationState state) {
+        if (state == Qt::ApplicationActive)
+        {
+            refreshSystemAccent();
+        }
+    });
+}
+
+/*****************************************************
+函数名称：bool SystemTheme::systemAccentAvailable() const
+入口参数：无
+出口参数：是否读到了 Windows 强调色
+函数功能：返回系统强调色是否可用
+*****************************************************/
+bool SystemTheme::systemAccentAvailable() const
+{
+    return _systemAccentLight.isValid();
+}
+
+/*****************************************************
+函数名称：QColor SystemTheme::systemAccentLight() const
+入口参数：无
+出口参数：浅色主题下的系统强调色
+函数功能：返回浅色主题下使用的系统强调色
+*****************************************************/
+QColor SystemTheme::systemAccentLight() const
+{
+    return _systemAccentLight;
+}
+
+/*****************************************************
+函数名称：QColor SystemTheme::systemAccentDark() const
+入口参数：无
+出口参数：深色主题下的系统强调色
+函数功能：返回深色主题下使用的系统强调色
+*****************************************************/
+QColor SystemTheme::systemAccentDark() const
+{
+    return _systemAccentDark;
+}
+
+/*****************************************************
+函数名称：void SystemTheme::refreshSystemAccent()
+入口参数：无
+出口参数：无
+函数功能：重新读取 Windows 强调色，变化时通知界面
+*****************************************************/
+void SystemTheme::refreshSystemAccent()
+{
+    QColor lightThemeColor;
+    QColor darkThemeColor;
+    readSystemAccent(lightThemeColor, darkThemeColor);
+    if (lightThemeColor == _systemAccentLight && darkThemeColor == _systemAccentDark)
+    {
+        return;
+    }
+    _systemAccentLight = lightThemeColor;
+    _systemAccentDark = darkThemeColor;
+    emit systemAccentChanged();
 }
 
 /*****************************************************

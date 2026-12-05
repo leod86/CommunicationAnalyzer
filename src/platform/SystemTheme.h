@@ -1,6 +1,7 @@
 #ifndef APPSYSTEMTHEME_H
 #define APPSYSTEMTHEME_H
 
+#include <QColor>
 #include <QObject>
 #include <QRect>
 #include <QQmlEngine>
@@ -8,7 +9,7 @@
 
 /*****************************************************
 类名称：SystemTheme
-类功能：向 QML 暴露外观设置（主题、窗口效果、导航栏模式、页面切换动画）与图标字体，
+类功能：向 QML 暴露外观设置（主题、窗口效果、导航栏模式、页面切换动画）、Windows 强调色与图标字体，
         设置键与旧版 Ela 界面一致，升级后沿用用户原有选择
 *****************************************************/
 class SystemTheme : public QObject
@@ -31,6 +32,12 @@ class SystemTheme : public QObject
     Q_PROPERTY(QString iconFont READ iconFont CONSTANT FINAL)
     // Windows 内部版本号，用于判断系统背景效果是否可用；非 Windows 为 0。
     Q_PROPERTY(int windowsBuild READ windowsBuild CONSTANT FINAL)
+    // 是否读到了 Windows 强调色。
+    Q_PROPERTY(bool systemAccentAvailable READ systemAccentAvailable NOTIFY systemAccentChanged FINAL)
+    // 浅色主题下使用的系统强调色（AccentPalette 的 Dark1，同 Windows 11 应用）。
+    Q_PROPERTY(QColor systemAccentLight READ systemAccentLight NOTIFY systemAccentChanged FINAL)
+    // 深色主题下使用的系统强调色（AccentPalette 的 Light2）。
+    Q_PROPERTY(QColor systemAccentDark READ systemAccentDark NOTIFY systemAccentChanged FINAL)
 
 public:
     // 创建主题对象，读取外观设置并加载图标字体。
@@ -56,6 +63,13 @@ public:
     QString iconFont() const;
     // 返回 Windows 内部版本号。
     int windowsBuild() const;
+    // 返回系统强调色是否可用及浅色/深色主题下的取值。
+    bool systemAccentAvailable() const;
+    QColor systemAccentLight() const;
+    QColor systemAccentDark() const;
+
+    // 重新读取 Windows 强调色，变化时发出 systemAccentChanged。
+    Q_INVOKABLE void refreshSystemAccent();
 
     // 在浅色与深色之间切换（标题栏主题按钮）。
     Q_INVOKABLE void toggleTheme();
@@ -71,6 +85,8 @@ signals:
     void navigationModeChanged();
     // 页面切换动画变化信号。
     void stackSwitchModeChanged();
+    // 系统强调色变化信号。
+    void systemAccentChanged();
 
 private:
     // 写入一个外观设置。
@@ -82,6 +98,8 @@ private:
     int _stackSwitchMode = 1;   // 页面切换动画
     int _windowsBuild = 0;      // Windows 内部版本号
     QString _iconFont;          // 图标字体族名
+    QColor _systemAccentLight;  // 浅色主题下的系统强调色，无效表示未读到
+    QColor _systemAccentDark;   // 深色主题下的系统强调色
 };
 
 #endif // APPSYSTEMTHEME_H

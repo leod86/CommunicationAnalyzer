@@ -1,5 +1,6 @@
 // 收发记录视图：圆角 6 的 BasicBorder 边框、透明底（与窗口背景一致）与
-// 底部 Hemline，默认界面字体按点数显示；[RX]/[TX] 标签上覆盖圆角徽标。支持选中统计、Ctrl 滚轮缩放与按报文定位。
+// 底部 Hemline，默认界面字体按点数显示。正文由 C++ 自绘的 TrafficTextView 按行滚动、只排版和绘制可见行，
+// [RX]/[TX] 圆角徽标也由它绘制。支持选中统计、Ctrl 滚轮缩放与按报文定位。
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -16,25 +17,8 @@ Item {
     // 是否应自动跟随到底部：未暂停且未在搜索时。
     readonly property bool followBottom: !paused && !searchActive
 
-    // 当前可见区域内的方向标签（position、length、received）。
-    property var visibleTags: []
-
-    /*****************************************************
-    函数名称：refreshBadges()
-    入口参数：无
-    出口参数：无
-    函数功能：重新获取可见区域内的方向标签，供徽标层绘制
-    *****************************************************/
-    function refreshBadges() {
-        if (Traffic.empty) {
-            visibleTags = []
-            return
-        }
-        const top = contentFlickable.contentY - textEdit.y
-        const from = textEdit.positionAt(0, top)
-        const to = textEdit.positionAt(textEdit.width, top + contentFlickable.height)
-        visibleTags = Traffic.directionTags(from, to)
-    }
+    // 按下记录区域信号（不拦截按下事件，选择与滚动照常）。
+    signal areaPressed()
 
     // 边框：控件内缩 1 像素，圆角 6。
     Rectangle {
@@ -54,8 +38,8 @@ Item {
         anchors.leftMargin: 6
         anchors.rightMargin: 6
         anchors.bottomMargin: 1
-        height: textEdit.activeFocus ? 2.5 : 1
-        color: textEdit.activeFocus ? Theme.primaryNormal : Theme.basicHemline
+        height: textView.activeFocus ? 2.5 : 1
+        color: textView.activeFocus ? Theme.primaryNormal : Theme.basicHemline
     }
 
     /*****************************************************
@@ -65,7 +49,7 @@ Item {
     函数功能：把记录显示区滚动到最底部
     *****************************************************/
     function scrollToBottom() {
-        contentFlickable.contentY = Math.max(0, contentFlickable.contentHeight - contentFlickable.height)
+        textView.scrollToBottom()
     }
 
     /*****************************************************
@@ -78,13 +62,8 @@ Item {
         const position = Traffic.blockPosition(blockId)
         if (position < 0)
             return
-        const rect = textEdit.positionToRectangle(position)
-        const target = textEdit.y + rect.y + rect.height / 2 - contentFlickable.height / 2
-        contentFlickable.contentY = Math.max(0,
-                                            Math.min(contentFlickable.contentHeight - contentFlickable.height,
-                                                     target))
-        textEdit.cursorPosition = position
-        textEdit.forceActiveFocus()
+        textView.locate(position)
+        textView.forceActiveFocus()
     }
 
     // 主题切换时让记录正文与 HEX 配色跟随（控制器会重绘已有记录）。
@@ -106,15 +85,10 @@ Item {
         function onAppended() {
             if (trafficView.followBottom)
                 trafficView.scrollToBottom()
-            Qt.callLater(trafficView.refreshBadges)
         }
         function onRerendered() {
             if (trafficView.followBottom)
                 trafficView.scrollToBottom()
-            Qt.callLater(trafficView.refreshBadges)
-        }
-        function onEmptyChanged() {
-            Qt.callLater(trafficView.refreshBadges)
         }
         function onPauseScrollChanged() {
             if (!Traffic.pauseScroll)
@@ -122,94 +96,78 @@ Item {
         }
     }
 
-    Flickable {
-        id: contentFlickable
+    TrafficTextView {
+        id: textView
         anchors.fill: parent
         anchors.margins: 2
         anchors.leftMargin: 1
         clip: true
-        boundsBehavior: Flickable.StopAtBounds
-        contentWidth: width
-        contentHeight: textEdit.height
-        ScrollBar.vertical: ThinScrollBar {}
-        onContentYChanged: Qt.callLater(trafficView.refreshBadges)
-        onHeightChanged: Qt.callLater(trafficView.refreshBadges)
+        document: Traffic.document
+        font.family: Theme.fontFamily
+        font.pointSize: Traffic.fontSize
+        selectionColor: Theme.accent
+        selectedTextColor: Theme.accentText
+        padding: 4
 
-        // Ctrl 加滚轮调整接收窗口字号，整个显示区内有效。
-        WheelHandler {
-            acceptedModifiers: Qt.ControlModifier
-            onWheel: function(event) {
-                if (event.angleDelta.y === 0)
-                    return
-                Traffic.fontSize = Traffic.fontSize + (event.angleDelta.y > 0 ? 1 : -1)
+        // Ctrl 加滚轮调整接收窗口字号。
+        onZoomRequested: function(steps) {
+            Traffic.fontSize = Traffic.fontSize + steps
+        }
+        // 选中范围变化时刷新底部字数统计。
+        onSelectionChanged: Traffic.updateSelection(textView.selectionStart, textView.selectionEnd)
+        // 上次的顶部行号，用于区分滚动与单纯的行数变化。
+        property int lastFirstLine: 0
+        // 滚动位置变化时让滚动条短暂显示。
+        onScrollChanged: {
+            if (textView.firstLine !== textView.lastFirstLine) {
+                textView.lastFirstLine = textView.firstLine
+                scrollActivity.restart()
             }
         }
 
-        TextEdit {
-            id: textEdit
-            width: contentFlickable.width
-            // 至少铺满显示区，空白处也能点击获得焦点。
-            height: Math.max(implicitHeight, contentFlickable.height)
-            readOnly: true
-            selectByMouse: true
-            selectByKeyboard: true
-            textFormat: TextEdit.RichText
-            wrapMode: TextEdit.Wrap
-            color: Theme.basicText
-            selectionColor: Theme.accent
-            selectedTextColor: Theme.accentText
-            font.family: Theme.fontFamily
-            font.pointSize: Traffic.fontSize
-            padding: 4
-            onWidthChanged: Qt.callLater(trafficView.refreshBadges)
-            onFontChanged: Qt.callLater(trafficView.refreshBadges)
-
-            Component.onCompleted: Traffic.attachDocument(textEdit.textDocument)
-
-            // 选中范围变化时刷新底部字数统计。
-            onSelectedTextChanged: Traffic.updateSelection(textEdit.selectionStart, textEdit.selectionEnd)
+        Timer {
+            id: scrollActivity
+            interval: 1000
         }
 
-        // 方向徽标：覆盖在 [RX]/[TX] 文字上的圆角底色与白色粗体标签（RX 绿、TX 蓝）。
-        // 旧版按调色板 Base 亮度判断深浅，Ela 窗口下始终取深色组颜色，这里保持一致。
-        Repeater {
-            model: trafficView.visibleTags
-
-            Rectangle {
-                id: badge
-                required property var modelData
-                readonly property rect startRect: textEdit.positionToRectangle(modelData.position)
-                readonly property rect endRect: textEdit.positionToRectangle(modelData.position + modelData.length)
-
-                x: textEdit.x + startRect.x - 3
-                y: textEdit.y + startRect.y + 1
-                width: endRect.x - startRect.x + 6
-                height: startRect.height - 2
-                radius: 5
-                color: modelData.received ? "#15803D" : "#1D4ED8"
-
-                Text {
-                    anchors.centerIn: parent
-                    text: badge.modelData.received ? "[RX]" : "[TX]"
-                    font.family: Theme.fontFamily
-                    font.pointSize: Traffic.fontSize
-                    font.bold: true
-                    color: "white"
-                }
+        // 按行滚动的细滚动条：拖动时把位置换算为顶部行号。
+        ThinScrollBar {
+            id: scrollBar
+            anchors.top: parent.top
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
+            orientation: Qt.Vertical
+            size: textView.lineCount > 0 ? Math.min(1.0, textView.visibleLineCount / textView.lineCount) : 1.0
+            position: textView.lineCount > 0 ? textView.firstLine / textView.lineCount : 0.0
+            // 与 Flickable 附加滚动条一致：滚动时显示，停止 1 秒后淡出。
+            active: scrollBar.hovered || scrollBar.pressed || scrollActivity.running
+            onPositionChanged: {
+                if (scrollBar.pressed)
+                    textView.firstLine = Math.round(scrollBar.position * textView.lineCount)
             }
         }
     }
 
     // 空状态占位文字：与 QPlainTextEdit 占位一致，左上角起排。
     Text {
-        x: contentFlickable.x + textEdit.leftPadding
-        y: contentFlickable.y + textEdit.topPadding
-        width: contentFlickable.width - textEdit.leftPadding - textEdit.rightPadding
+        x: textView.x + textView.padding
+        y: textView.y + textView.padding
+        width: textView.width - 2 * textView.padding
         visible: Traffic.empty
         text: qsTr("连接设备后，收发数据将在这里显示\n使用Ctrl+滚轮缩放调节字体大小")
         wrapMode: Text.WordWrap
         font.family: Theme.fontFamily
         font.pointSize: Traffic.fontSize
         color: Theme.faint
+    }
+
+    // 只侦测按下并发出 areaPressed，事件不接受，继续交给下方文本与滚动条处理。
+    MouseArea {
+        anchors.fill: parent
+        acceptedButtons: Qt.AllButtons
+        onPressed: function(mouse) {
+            trafficView.areaPressed()
+            mouse.accepted = false
+        }
     }
 }

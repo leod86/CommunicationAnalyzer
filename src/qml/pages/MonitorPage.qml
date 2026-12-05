@@ -1,6 +1,6 @@
 // 串口监视页：页面边距 12，自上而下为显示工具栏、收发记录与功能面板、状态栏。
-// 功能面板（Pivot 切换单条发送/多字符串发送/报文搜索/协议解析）可用面板右上角按钮在底部与右侧之间切换，
-// 与收发记录之间可拖动调整大小，也可折叠为底部的分页标签条；位置、大小与折叠状态均保存，收发记录始终占满其余空间。
+// 功能切换条固定在最下方（Pivot 切换单条发送/多字符串发送/报文搜索/协议解析，右侧折叠与位置按钮）；功能面板在底部或右侧，
+// 右侧时只显示当前功能标题以减小宽度；面板与收发记录之间可拖动调整大小，也可折叠；位置、大小与折叠状态均保存。
 pragma ComponentBehavior: Bound
 
 import QtCore
@@ -16,6 +16,8 @@ Item {
     // 设置项：底部面板当前页与高度。
     Settings {
         id: layoutSettings
+        // 供压力测试注入器查找。
+        objectName: "monitorLayout"
         category: "layout"
         // 底部面板页码：0 单条发送，1 多字符串发送，2 报文搜索，3 协议解析。
         property int sidePanelPage: 0
@@ -214,35 +216,42 @@ Item {
             }
         }
 
-        // 收发记录与功能面板：面板在底部时上下分栏，在右侧时左右分栏。收发记录始终占满面板以外的全部空间；
-        // 面板尺寸取保存值，限制在 [面板最小尺寸, 区域尺寸 - 手柄 - 收发记录最小尺寸] 内，空间不足时优先保证面板控件不重叠。
+        // 收发记录与功能面板。最下方固定为功能切换条（分页标签 + 折叠与位置按钮），其上为工作区：
+        // 面板在底部时收发记录与面板上下分栏，在右侧时左右分栏且面板顶部只显示当前功能标题；折叠时只保留切换条。
+        // 收发记录始终占满面板以外的全部空间；面板尺寸取保存值，限制在 [面板最小尺寸, 工作区尺寸 - 手柄 - 收发记录最小尺寸] 内，
+        // 空间不足时优先保证面板控件不重叠。
         Item {
             id: dockArea
 
             // 功能面板是否折叠。
             readonly property bool collapsed: layoutSettings.sidePanelCollapsed
-            // 功能面板是否在右侧（折叠时总在底部）。
+            // 功能面板是否在右侧（折叠时无面板）。
             readonly property bool panelRight: layoutSettings.sidePanelRight && !collapsed
-            // 分栏手柄粗细；折叠时不显示手柄，只留 8 像素间距。
-            readonly property int handleSize: collapsed ? 8 : 10
-            // 折叠后面板高度：只含分页标签条与上下内边距。
-            readonly property int collapsedHeight: 4 + 36 + 4
+            // 分栏手柄粗细。
+            readonly property int handleSize: 10
+            // 工作区与切换条的间距。
+            readonly property int barGap: 8
             // 收发记录最小宽度（面板在右侧）与最小高度（面板在底部）。
             readonly property int trafficMinWidth: 240
             readonly property int trafficMinHeight: 120
-            // 面板最小宽度：分页标签、折叠与位置两个按钮及左右内边距之和，保证互不重叠。
-            readonly property int panelMinWidth: Math.max(320, Math.ceil(panelPivot.implicitWidth) + 2 * (4 + 32) + 20)
+            // 面板最小宽度：右侧面板只放内容与标题，不再受分页标签宽度限制。
+            readonly property int panelMinWidth: 320
             // 面板最小高度：至少容纳单条发送面板（窄时第二行换行会变高），避免控件被压缩重叠。
-            readonly property int panelMinHeight: Math.max(160, 4 + 36 + 6 + 10 + Math.ceil(singleSendPanel.implicitHeight))
+            readonly property int panelMinHeight: Math.max(100, 10 + 10 + Math.ceil(singleSendPanel.implicitHeight))
+            // 工作区尺寸（切换条以上）。
+            readonly property real workWidth: width
+            readonly property real workHeight: Math.max(0, height - switchBar.height - barGap)
             // 拖动中的面板尺寸，未拖动时为 -1。
             property real dragSize: -1
             // 期望的面板尺寸：拖动中取拖动值，否则取保存值。
             readonly property real requestedSize: dragSize >= 0 ? dragSize
                                                                 : (panelRight ? layoutSettings.sidePanelWidth : layoutSettings.bottomPanelHeight)
-            // 实际面板尺寸（右侧为宽度，底部为高度）。
-            readonly property int panelSize: collapsed ? collapsedHeight : Math.round(panelRight
-                ? Math.max(panelMinWidth, Math.min(requestedSize, width - handleSize - trafficMinWidth))
-                : Math.max(panelMinHeight, Math.min(requestedSize, height - handleSize - trafficMinHeight)))
+            // 实际面板尺寸（右侧为宽度，底部为高度），折叠时为 0。
+            readonly property int panelSize: collapsed ? 0 : Math.round(panelRight
+                ? Math.max(panelMinWidth, Math.min(requestedSize, workWidth - handleSize - trafficMinWidth))
+                : Math.max(panelMinHeight, Math.min(requestedSize, workHeight - handleSize - trafficMinHeight)))
+            // 收发记录与面板之间占用的手柄尺寸，折叠时为 0。
+            readonly property int usedHandle: collapsed ? 0 : handleSize
 
             /*****************************************************
             函数名称：savePanelSize()
@@ -260,16 +269,46 @@ Item {
                 dragSize = -1
             }
 
+            /*****************************************************
+            函数名称：selectPage(index)
+            入口参数：index为功能页下标
+            出口参数：无
+            函数功能：切换功能页；折叠时展开面板，再次点击当前页时折叠面板
+            *****************************************************/
+            function selectPage(index) {
+                if (!collapsed && sideStack.currentIndex === index) {
+                    layoutSettings.sidePanelCollapsed = true
+                    return
+                }
+                sideStack.currentIndex = index
+                layoutSettings.sidePanelCollapsed = false
+            }
+
             Layout.fillWidth: true
             Layout.fillHeight: true
 
-            // 收发记录显示：占满面板与手柄以外的空间。
+            // 当前页变化时保存。
+            Connections {
+                target: sideStack
+                function onCurrentIndexChanged() {
+                    layoutSettings.sidePanelPage = sideStack.currentIndex
+                }
+            }
+
+            // 收发记录显示：占满工作区中面板与手柄以外的空间。
             TrafficView {
                 id: trafficView
                 x: 0
                 y: 0
-                width: dockArea.panelRight ? Math.max(0, dockArea.width - dockArea.panelSize - dockArea.handleSize) : dockArea.width
-                height: dockArea.panelRight ? dockArea.height : Math.max(0, dockArea.height - dockArea.panelSize - dockArea.handleSize)
+                width: dockArea.panelRight ? Math.max(0, dockArea.workWidth - dockArea.panelSize - dockArea.usedHandle)
+                                           : dockArea.workWidth
+                height: dockArea.panelRight ? dockArea.workHeight
+                                            : Math.max(0, dockArea.workHeight - dockArea.panelSize - dockArea.usedHandle)
+                // 设置开启时，点击记录区域折叠功能面板。
+                onAreaPressed: {
+                    if (UiSettings.collapsePanelOnLogClick)
+                        layoutSettings.sidePanelCollapsed = true
+                }
             }
 
             // 分栏手柄：拖动调整面板尺寸，松开后保存。
@@ -279,8 +318,8 @@ Item {
                 vertical: !dockArea.panelRight
                 x: dockArea.panelRight ? trafficView.width : 0
                 y: dockArea.panelRight ? 0 : trafficView.height
-                width: dockArea.panelRight ? dockArea.handleSize : dockArea.width
-                height: dockArea.panelRight ? dockArea.height : dockArea.handleSize
+                width: dockArea.panelRight ? dockArea.handleSize : dockArea.workWidth
+                height: dockArea.panelRight ? dockArea.workHeight : dockArea.handleSize
                 active: handleMouse.containsMouse || handleMouse.pressed
 
                 MouseArea {
@@ -312,120 +351,44 @@ Item {
                 }
             }
 
-            // 功能面板：圆角细边框，透明底。
+            // 功能面板：圆角细边框，透明底；右侧时顶部显示当前功能标题。
             Rectangle {
                 id: bottomPanel
-                x: dockArea.panelRight ? dockArea.width - width : 0
-                y: dockArea.panelRight ? 0 : dockArea.height - height
-                width: dockArea.panelRight ? dockArea.panelSize : dockArea.width
-                height: dockArea.panelRight ? dockArea.height : dockArea.panelSize
+                visible: !dockArea.collapsed
+                x: dockArea.panelRight ? dockArea.workWidth - width : 0
+                y: dockArea.panelRight ? 0 : dockArea.workHeight - height
+                width: dockArea.panelRight ? dockArea.panelSize : dockArea.workWidth
+                height: dockArea.panelRight ? dockArea.workHeight : dockArea.panelSize
                 radius: 6
                 color: "transparent"
                 border.width: 1
                 border.color: Theme.basicBorder
                 clip: true
 
-                // 当前页变化时保存。
-                Connections {
-                    target: sideStack
-                    function onCurrentIndexChanged() {
-                        layoutSettings.sidePanelPage = sideStack.currentIndex
-                    }
-                }
-
                 ColumnLayout {
                     anchors.fill: parent
                     anchors.leftMargin: 10
-                    anchors.topMargin: 4
                     anchors.rightMargin: 10
-                    anchors.bottomMargin: dockArea.collapsed ? 4 : 10
+                    anchors.topMargin: dockArea.panelRight ? 4 : 10
+                    anchors.bottomMargin: 10
                     spacing: 6
 
-                    // 面板分页选择与位置切换按钮。
-                    RowLayout {
+                    // 当前功能标题（仅右侧）。
+                    Text {
+                        visible: dockArea.panelRight
                         Layout.fillWidth: true
-                        spacing: 4
-
-                        Pivot {
-                            id: panelPivot
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: implicitWidth
-                            Layout.preferredHeight: 36
-                            model: monitorPage.sidePages
-                            currentIndex: sideStack.currentIndex
-                            // 折叠时点击标签展开面板。
-                            onPivotClicked: function(index) {
-                                sideStack.currentIndex = index
-                                layoutSettings.sidePanelCollapsed = false
-                            }
-                        }
-
-                        // 折叠/展开面板：展开时箭头向下，折叠时向上。
-                        IconButton {
-                            id: collapseButton
-                            Layout.preferredWidth: 32
-                            Layout.preferredHeight: 32
-                            radius: Theme.controlRadius
-                            glyph: Icons.chevronDown
-                            glyphSize: 13
-                            glyphColor: Theme.text
-                            rotation: dockArea.collapsed ? 180 : 0
-                            onClicked: layoutSettings.sidePanelCollapsed = !layoutSettings.sidePanelCollapsed
-
-                            HoverTip {
-                                target: collapseButton
-                                text: dockArea.collapsed ? qsTr("展开功能面板") : qsTr("折叠功能面板")
-                            }
-                        }
-
-                        // 切换面板位置：图标画出点击后面板所在的位置（右侧竖条或底部横条）。
-                        T.AbstractButton {
-                            id: dockButton
-                            // 折叠时面板固定在底部，不提供位置切换。
-                            visible: !dockArea.collapsed
-                            Layout.preferredWidth: 32
-                            Layout.preferredHeight: 32
-                            hoverEnabled: true
-                            onClicked: layoutSettings.sidePanelRight = !layoutSettings.sidePanelRight
-
-                            background: Rectangle {
-                                radius: Theme.controlRadius
-                                color: dockButton.pressed ? Theme.pressFill : (dockButton.hovered ? Theme.hoverFill : "transparent")
-                            }
-
-                            contentItem: Item {
-                                Rectangle {
-                                    id: dockFrame
-                                    anchors.centerIn: parent
-                                    width: 16
-                                    height: 14
-                                    radius: 2
-                                    color: "transparent"
-                                    border.width: 1.5
-                                    border.color: Theme.text
-
-                                    // 目标位置的填充条。
-                                    Rectangle {
-                                        x: dockArea.panelRight ? 0 : parent.width - width
-                                        y: dockArea.panelRight ? parent.height - height : 0
-                                        width: dockArea.panelRight ? parent.width : 6
-                                        height: dockArea.panelRight ? 5 : parent.height
-                                        radius: 2
-                                        color: Theme.text
-                                    }
-                                }
-                            }
-
-                            HoverTip {
-                                target: dockButton
-                                text: dockArea.panelRight ? qsTr("把功能面板移到底部") : qsTr("把功能面板移到右侧")
-                            }
-                        }
+                        Layout.preferredHeight: 36
+                        verticalAlignment: Text.AlignVCenter
+                        text: monitorPage.sidePages[sideStack.currentIndex]
+                        font.family: Theme.fontFamily
+                        font.pixelSize: Theme.fontBody
+                        font.bold: true
+                        color: Theme.text
+                        elide: Text.ElideRight
                     }
 
                     StackLayout {
                         id: sideStack
-                        visible: !dockArea.collapsed
                         Layout.fillWidth: true
                         Layout.fillHeight: true
                         currentIndex: layoutSettings.sidePanelPage
@@ -445,6 +408,98 @@ Item {
 
                         // 协议解析。
                         ProtocolPanel {}
+                    }
+                }
+            }
+
+            // 功能切换条：固定在最下方，左侧分页标签（再次点击当前页折叠），右侧折叠与位置切换按钮。
+            Rectangle {
+                id: switchBar
+                anchors.left: parent.left
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                height: 4 + 36 + 4
+                radius: 6
+                color: "transparent"
+                border.width: 1
+                border.color: Theme.basicBorder
+
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 10
+                    anchors.rightMargin: 6
+                    spacing: 4
+
+                    Pivot {
+                        id: panelPivot
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 36
+                        model: monitorPage.sidePages
+                        currentIndex: sideStack.currentIndex
+                        onPivotClicked: function(index) { dockArea.selectPage(index) }
+                    }
+
+                    // 折叠/展开面板：展开时箭头向下，折叠时向上。
+                    IconButton {
+                        id: collapseButton
+                        Layout.preferredWidth: 32
+                        Layout.preferredHeight: 32
+                        radius: Theme.controlRadius
+                        glyph: Icons.chevronDown
+                        glyphSize: 13
+                        glyphColor: Theme.text
+                        rotation: dockArea.collapsed ? 180 : 0
+                        onClicked: layoutSettings.sidePanelCollapsed = !layoutSettings.sidePanelCollapsed
+
+                        HoverTip {
+                            target: collapseButton
+                            text: dockArea.collapsed ? qsTr("展开功能面板") : qsTr("折叠功能面板")
+                        }
+                    }
+
+                    // 切换面板位置：图标画出点击后面板所在的位置（右侧竖条或底部横条）。
+                    T.AbstractButton {
+                        id: dockButton
+                        readonly property bool targetBottom: layoutSettings.sidePanelRight
+                        Layout.preferredWidth: 32
+                        Layout.preferredHeight: 32
+                        hoverEnabled: true
+                        onClicked: {
+                            layoutSettings.sidePanelRight = !layoutSettings.sidePanelRight
+                            layoutSettings.sidePanelCollapsed = false
+                        }
+
+                        background: Rectangle {
+                            radius: Theme.controlRadius
+                            color: dockButton.pressed ? Theme.pressFill : (dockButton.hovered ? Theme.hoverFill : "transparent")
+                        }
+
+                        contentItem: Item {
+                            Rectangle {
+                                anchors.centerIn: parent
+                                width: 16
+                                height: 14
+                                radius: 2
+                                color: "transparent"
+                                border.width: 1.5
+                                border.color: Theme.text
+
+                                // 目标位置的填充条。
+                                Rectangle {
+                                    x: dockButton.targetBottom ? 0 : parent.width - width
+                                    y: dockButton.targetBottom ? parent.height - height : 0
+                                    width: dockButton.targetBottom ? parent.width : 6
+                                    height: dockButton.targetBottom ? 5 : parent.height
+                                    radius: 2
+                                    color: Theme.text
+                                }
+                            }
+                        }
+
+                        HoverTip {
+                            target: dockButton
+                            text: dockButton.targetBottom ? qsTr("把功能面板移到底部") : qsTr("把功能面板移到右侧")
+                        }
                     }
                 }
             }

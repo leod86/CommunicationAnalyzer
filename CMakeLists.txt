@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 cmake_policy(SET CMP0087 NEW)
 
-project(CommunicationAnalyzer VERSION 1.3.0 LANGUAGES CXX)
+project(CommunicationAnalyzer VERSION 1.3.1 LANGUAGES CXX)
 
 set(COMMUNICATION_ANALYZER_VERSION "${PROJECT_VERSION}" CACHE STRING
     "Three-part version used by the application and the MSI package"
@@ -27,6 +27,12 @@ option(COMMUNICATION_ANALYZER_REQUIRE_BLE
 option(COMMUNICATION_ANALYZER_RUN_AFTER_BUILD
     "Launch CommunicationAnalyzer automatically after a successful build"
     ON
+)
+
+# 压力测试注入器：仅测试构建打开，正式构建不包含（用法见 docs/TESTING.md）。
+option(COMMUNICATION_ANALYZER_STRESS
+    "Build the stress test injector (enabled at run time by the CA_STRESS environment variable)"
+    OFF
 )
 
 set(CMAKE_CXX_STANDARD 17)
@@ -79,6 +85,18 @@ else()
     message(STATUS "BLE channel: disabled (Qt Bluetooth module not found)")
 endif()
 
+if(COMMUNICATION_ANALYZER_STRESS)
+    target_sources(CommunicationAnalyzer PRIVATE
+        src/stress/StressRunner.cpp
+        src/stress/StressRunner.h
+    )
+    target_compile_definitions(CommunicationAnalyzer PRIVATE COMMUNICATION_ANALYZER_STRESS=1)
+    if(WIN32)
+        target_link_libraries(CommunicationAnalyzer PRIVATE psapi)
+    endif()
+    message(STATUS "Stress test injector: enabled")
+endif()
+
 target_link_libraries(CommunicationAnalyzer PRIVATE
     Qt${QT_VERSION_MAJOR}::Network
     Qt${QT_VERSION_MAJOR}::SerialPort
@@ -89,6 +107,8 @@ target_link_libraries(CommunicationAnalyzer PRIVATE
 
 if(WIN32)
     target_link_libraries(CommunicationAnalyzer PRIVATE dwmapi)
+    # 程序图标（exe、窗口与任务栏）。
+    target_sources(CommunicationAnalyzer PRIVATE resources/app.rc)
 endif()
 
 target_compile_definitions(CommunicationAnalyzer PRIVATE
@@ -102,7 +122,9 @@ set(APP_QML_FILES
     src/qml/Theme.qml
     src/qml/Icons.qml
     src/qml/SendHistory.qml
+    src/qml/UiSettings.qml
     src/qml/controls/BleCharacteristicPopup.qml
+    src/qml/controls/BleDeviceBox.qml
     src/qml/controls/CaptionButton.qml
     src/qml/controls/Card.qml
     src/qml/controls/CheckBox.qml
@@ -161,6 +183,7 @@ set_source_files_properties(
     src/qml/Theme.qml
     src/qml/Icons.qml
     src/qml/SendHistory.qml
+    src/qml/UiSettings.qml
     PROPERTIES QT_QML_SINGLETON_TYPE TRUE
 )
 
@@ -189,11 +212,13 @@ qt_add_qml_module(CommunicationAnalyzer
         src/viewmodels/TrafficController.h
         src/viewmodels/TransmitController.cpp
         src/viewmodels/TransmitController.h
+        src/views/TrafficTextView.cpp
+        src/views/TrafficTextView.h
 )
 
 
 # qmltyperegistrar 生成的注册代码按头文件名包含 platform、update 与 viewmodels 目录下的类型头文件。
-target_include_directories(CommunicationAnalyzer PRIVATE src/platform src/update src/viewmodels)
+target_include_directories(CommunicationAnalyzer PRIVATE src/platform src/update src/viewmodels src/views)
 
 set_target_properties(CommunicationAnalyzer PROPERTIES
     WIN32_EXECUTABLE TRUE
@@ -257,6 +282,7 @@ set(CPACK_WIX_UPGRADE_GUID "F6E4B037-4441-4097-8FAB-C50C9F8B1168")
 set(CPACK_WIX_CULTURES "zh-cn")
 set(CPACK_WIX_UI_REF "WixUI_InstallDir")
 set(CPACK_WIX_PROGRAM_MENU_FOLDER "通讯协议分析仪")
+set(CPACK_WIX_PRODUCT_ICON "${CMAKE_CURRENT_SOURCE_DIR}/resources/app.ico")
 set(CPACK_WIX_PROPERTY_ARPURLINFOABOUT
     "https://github.com/${COMMUNICATION_ANALYZER_UPDATE_REPOSITORY}"
 )

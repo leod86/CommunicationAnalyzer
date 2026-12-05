@@ -1,5 +1,5 @@
-// 设置分区：仿 Win顺 SettingsSection。上方 26 高的标题行（16 像素主色图标 + 粗体正文字号标题，间距 8），
-// 与卡片间距 8；卡片圆角 6、CardFill 底、1 像素 CardBorder 描边，内放 SettingRow。
+// 设置分区：上方 22 高的类别标题行（小字：12 像素次要色图标 + 12 像素半粗次要色标题，间距 6，左缩 2），
+// 与卡片间距 6；卡片圆角 6、CardFill 底、1 像素 CardBorder 描边，内放 SettingRow。
 import QtQuick
 import App
 
@@ -13,33 +13,34 @@ Column {
     // 卡片内容（SettingRow 等）。
     default property alias rows: card.data
 
-    spacing: 8
+    spacing: 6
 
     Item {
         visible: section.title !== ""
         width: parent.width
-        height: 26
+        height: 22
 
         Row {
+            x: 2
             anchors.verticalCenter: parent.verticalCenter
-            spacing: 8
+            spacing: 6
 
             Text {
                 visible: section.glyph !== ""
                 anchors.verticalCenter: parent.verticalCenter
                 text: section.glyph
                 font.family: SystemTheme.iconFont
-                font.pixelSize: 16
-                color: Theme.accent
+                font.pixelSize: 12
+                color: Theme.subtext
             }
 
             Text {
                 anchors.verticalCenter: parent.verticalCenter
                 text: section.title
                 font.family: Theme.fontFamily
-                font.pixelSize: Theme.fontBody
-                font.bold: true
-                color: Theme.text
+                font.pixelSize: Theme.fontCaption
+                font.weight: Font.DemiBold
+                color: Theme.subtext
             }
         }
     }

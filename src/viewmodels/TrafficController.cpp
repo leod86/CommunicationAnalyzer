@@ -5,7 +5,6 @@
 #include <QFile>
 #include <QFont>
 #include <QJSEngine>
-#include <QQuickTextDocument>
 #include <QRegularExpression>
 #include <QVariantMap>
 #include <QSettings>
@@ -21,11 +20,18 @@ namespace
 {
 // 历史记录上限，避免高速连续接收时内存持续增长。
 constexpr qsizetype kMaximumRecordCount = 10000;
+// 待显示记录批量插入文档的间隔（毫秒）。
+constexpr int kFlushIntervalMilliseconds = 33;
 constexpr qsizetype kMaximumRecordBytes = 32 * 1024 * 1024;
 // 显示文档字符数上限，超过时从头部整块删除旧记录。
-constexpr int kMaximumCharacters = 16 * 1024 * 1024;
-// 文档块上限，与旧接收窗口保持一致。
+constexpr int kMaximumCharacters = 4 * 1024 * 1024;
+// 文档块上限。超过时一次裁掉四分之一：逐块删除会让每次插入都移动整篇文档，
+// 显示文本的场景图节点全部重建，高速接收时界面卡顿。
 constexpr int kMaximumBlockCount = 20000;
+// 切换显示选项重绘时保留的字符数与块数：重绘需重新格式化全部内容，按上限重绘一次要数百毫秒，
+// 只重绘末尾这部分把卡顿控制在 200 ms 左右，之后新数据照常累积到上限。
+constexpr int kRerenderCharacters = 1024 * 1024;
+constexpr int kRerenderBlockCount = 5000;
 // 接收窗口字号范围，与旧接收窗口保持一致。
 constexpr int kMinimumFontSize = 7;
 constexpr int kMaximumFontSize = 32;
@@ -154,6 +160,12 @@ TrafficController::TrafficController(QObject* parent)
     _rxTextDecoder = QStringDecoder(QStringDecoder::Utf8);
     _txTextDecoder = QStringDecoder(QStringDecoder::Utf8);
 
+    // 控制器自己持有显示文档，由 TrafficTextView 按需排版和绘制可见部分。
+    // 只读记录区不需要撤销；开启时每次插入都会留下撤销命令，内存随收发量持续增长。
+    _document = new QTextDocument(this);
+    _document->setUndoRedoEnabled(false);
+    _highlighter = new TrafficHighlighter(_document);
+
     loadSettings();
     _selectionText = QStringLiteral("总计 0 字符（不含空格）");
     _transferText = QStringLiteral("↓ 0 B/s  0 B    ↑ 0 B/s  0 B");
@@ -163,6 +175,21 @@ TrafficController::TrafficController(QObject* parent)
     _searchTimer->setSingleShot(true);
     _searchTimer->setInterval(kSearchDebounceMilliseconds);
     connect(_searchTimer, &QTimer::timeout, this, &TrafficController::applySearch);
+
+    // 高速接收时逐条插入会让文档布局、滚动与徽标刷新跟不上，改为每 33 ms 批量插入一次。
+    _flushTimer = new QTimer(this);
+    _flushTimer->setSingleShot(true);
+    _flushTimer->setInterval(kFlushIntervalMilliseconds);
+    connect(_flushTimer, &QTimer::timeout, this, &TrafficController::flushPending);
+
+    // 连续修改多个显示选项（或协议着色）时合并为一次重绘。
+    _rerenderTimer = new QTimer(this);
+    _rerenderTimer->setSingleShot(true);
+    _rerenderTimer->setInterval(0);
+    connect(_rerenderTimer, &QTimer::timeout, this, [this]() {
+        renderAll();
+        emit rerendered();
+    });
 
     // 每秒计算一次收发速率。
     _rateTimer = new QTimer(this);
@@ -618,35 +645,14 @@ void TrafficController::setTextColor(const QColor& textColor)
 }
 
 /*****************************************************
-函数名称：void TrafficController::attachDocument(QQuickTextDocument* quickDocument)
-入口参数：quickDocument为QML文本控件的文档包装
-出口参数：无
-函数功能：接管QML文本控件的文档，设置块上限并挂上搜索高亮器
+函数名称：QObject* TrafficController::document() const
+入口参数：无
+出口参数：显示文档
+函数功能：返回显示文档，供 TrafficTextView 绘制
 *****************************************************/
-void TrafficController::attachDocument(QQuickTextDocument* quickDocument)
+QObject* TrafficController::document() const
 {
-    if (quickDocument == nullptr || quickDocument->textDocument() == _document)
-    {
-        return;
-    }
-
-    // 换绑时先释放旧高亮器，避免其随旧文档析构后仍被引用。
-    delete _highlighter;
-    _highlighter = nullptr;
-    _document = nullptr;
-    _quickDocument = quickDocument;
-
-    QTextDocument* document = quickDocument->textDocument();
-    if (document == nullptr)
-    {
-        return;
-    }
-
-    _document = document;
-    _document->setMaximumBlockCount(kMaximumBlockCount);
-    _highlighter = new TrafficHighlighter(_document);
-    applySearch();
-    updateEmptyState();
+    return _document;
 }
 
 /*****************************************************
@@ -657,6 +663,8 @@ void TrafficController::attachDocument(QQuickTextDocument* quickDocument)
 *****************************************************/
 void TrafficController::clear()
 {
+    _flushTimer->stop();
+    _pendingDisplay.clear();
     _records.clear();
     _recordBytes = 0;
     _searchTimer->stop();
@@ -772,9 +780,14 @@ QUrl TrafficController::logDirectory() const
 *****************************************************/
 void TrafficController::updateSelection(int start, int end)
 {
-    const QString selectedText = (_document != nullptr && end > start)
-        ? _document->toPlainText().mid(start, end - start)
-        : QString();
+    QString selectedText;
+    if (_document != nullptr && end > start)
+    {
+        QTextCursor cursor(_document);
+        cursor.setPosition(qBound(0, start, _document->characterCount() - 1));
+        cursor.setPosition(qBound(0, end, _document->characterCount() - 1), QTextCursor::KeepAnchor);
+        selectedText = cursor.selectedText();
+    }
 
     qsizetype characterCount = 0;
     for (const QChar character : selectedText)
@@ -820,50 +833,14 @@ int TrafficController::blockPosition(int blockId) const
 }
 
 /*****************************************************
-函数名称：QVariantList TrafficController::directionTags(int from, int to) const
-入口参数：from、to为文档字符范围
-出口参数：方向标签列表，每项含 position、length、received
-函数功能：查找范围内各记录行首（时间戳之后）的 [RX]/[TX] 标签，供视图绘制徽标
-*****************************************************/
-QVariantList TrafficController::directionTags(int from, int to) const
-{
-    QVariantList tags;
-    if (_document == nullptr)
-    {
-        return tags;
-    }
-
-    static const QRegularExpression directionPattern(
-        QStringLiteral("^(?:\\[\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\]\\s)?(\\[(?:RX|TX)\\])"));
-    for (QTextBlock block = _document->findBlock(qMax(0, from)); block.isValid() && block.position() <= to;
-         block = block.next())
-    {
-        const QRegularExpressionMatch match = directionPattern.match(block.text());
-        if (!match.hasMatch())
-        {
-            continue;
-        }
-
-        QVariantMap tag;
-        tag.insert(QStringLiteral("position"), block.position() + match.capturedStart(1));
-        tag.insert(QStringLiteral("length"), match.capturedLength(1));
-        tag.insert(QStringLiteral("received"), match.captured(1) == QStringLiteral("[RX]"));
-        tags.append(tag);
-    }
-
-    return tags;
-}
-
-/*****************************************************
 函数名称：void TrafficController::rerender()
 入口参数：无
 出口参数：无
-函数功能：按当前记录与显示选项重新绘制文档并通知界面
+函数功能：安排按当前记录与显示选项重新绘制文档，同一轮事件内的多次请求合并为一次
 *****************************************************/
 void TrafficController::rerender()
 {
-    renderAll();
-    emit rerendered();
+    _rerenderTimer->start();
 }
 
 /*****************************************************
@@ -1041,11 +1018,35 @@ void TrafficController::renderAll()
         return;
     }
 
+    // 待显示记录已在 _records 中，重绘时一并插入。
+    _flushTimer->stop();
+    _pendingDisplay.clear();
     _nextBlockId = 0;
     _document->clear();
     resetTextDecoders();
-    for (const TrafficRecord& record : _records)
+    // 整个重绘放在一个编辑块内，文档只在结束时做一次布局。
+    // 只重绘末尾的记录：从后往前估算显示字符数（文本每字节 1 个字符、HEX 3 个、对照 4 个，另加前缀），
+    // 到重绘上限为止，避免每次切换显示选项都把全部历史格式化进文档。
+    const qsizetype charactersPerByte = _displayMode == 0 ? 1 : (_displayMode == 1 ? 3 : 4);
+    qsizetype firstRecord = _records.size();
+    qsizetype estimatedCharacters = 0;
+    while (firstRecord > 0 && estimatedCharacters < kRerenderCharacters
+           && _records.size() - firstRecord < kRerenderBlockCount)
     {
+        --firstRecord;
+        const TrafficRecord& record = _records.at(firstRecord);
+        if ((record.received && !_showRx) || (!record.received && !_showTx))
+        {
+            continue;
+        }
+        estimatedCharacters += record.data.size() * charactersPerByte + 40;
+    }
+
+    QTextCursor editBlock(_document);
+    editBlock.beginEditBlock();
+    for (qsizetype index = firstRecord; index < _records.size(); ++index)
+    {
+        const TrafficRecord& record = _records.at(index);
         // 隐藏方向的记录也要经过解码器，保持跨帧 UTF-8 状态连续。
         const DisplayContent displayContent = formatDisplayContent(record);
         if ((record.received && !_showRx) || (!record.received && !_showTx))
@@ -1055,10 +1056,49 @@ void TrafficController::renderAll()
 
         appendFormatted(record, displayContent);
     }
+    editBlock.endEditBlock();
 
     trimDocument();
     updateEmptyState();
     applySearch();
+}
+
+/*****************************************************
+函数名称：void TrafficController::flushPending()
+入口参数：无
+出口参数：无
+函数功能：把待显示的记录在一个编辑块内一次性插入文档，裁剪后发出一次 appended
+*****************************************************/
+void TrafficController::flushPending()
+{
+    if (_pendingDisplay.isEmpty())
+    {
+        return;
+    }
+    if (_document == nullptr)
+    {
+        _pendingDisplay.clear();
+        return;
+    }
+
+    QTextCursor editBlock(_document);
+    editBlock.beginEditBlock();
+    for (const auto& pending : std::as_const(_pendingDisplay))
+    {
+        appendFormatted(pending.first, pending.second);
+    }
+    editBlock.endEditBlock();
+    _pendingDisplay.clear();
+
+    trimDocument();
+    updateEmptyState();
+    emit appended();
+
+    // 搜索保持期间文档变化时重新高亮与刷新结果。
+    if (searchActive())
+    {
+        _searchTimer->start();
+    }
 }
 
 /*****************************************************
@@ -1084,15 +1124,11 @@ void TrafficController::appendRecord(const TrafficRecord& record)
     const bool displaySent = !record.received && _showTx;
     if (displayReceived || displaySent)
     {
-        appendFormatted(record, displayContent);
-        trimDocument();
-        updateEmptyState();
-        emit appended();
-
-        // 搜索保持期间文档变化时重新高亮与刷新结果。
-        if (searchActive())
+        // 先排队，由 flushPending 批量插入文档。
+        _pendingDisplay.append({record, displayContent});
+        if (!_flushTimer->isActive())
         {
-            _searchTimer->start();
+            _flushTimer->start();
         }
     }
 
@@ -1218,17 +1254,22 @@ void TrafficController::resetTextDecoders()
 *****************************************************/
 void TrafficController::trimDocument()
 {
-    if (_document == nullptr || _document->characterCount() <= kMaximumCharacters)
+    if (_document == nullptr
+        || (_document->characterCount() <= kMaximumCharacters && _document->blockCount() <= kMaximumBlockCount))
     {
         return;
     }
 
     // 一次裁到上限的四分之三，避免每条新记录都触发删除。
-    const int removeUntil = _document->characterCount() - kMaximumCharacters * 3 / 4;
+    const int removeUntil = qMax(0, _document->characterCount() - kMaximumCharacters * 3 / 4);
+    const int removeBlocks = qMax(0, _document->blockCount() - kMaximumBlockCount * 3 / 4);
     QTextBlock lastRemovedBlock = _document->begin();
-    while (lastRemovedBlock.next().isValid() && lastRemovedBlock.next().position() < removeUntil)
+    int removedBlocks = 1;
+    while (lastRemovedBlock.next().isValid()
+           && (lastRemovedBlock.next().position() < removeUntil || removedBlocks < removeBlocks))
     {
         lastRemovedBlock = lastRemovedBlock.next();
+        ++removedBlocks;
     }
 
     if (!lastRemovedBlock.next().isValid())

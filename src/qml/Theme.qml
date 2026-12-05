@@ -12,10 +12,26 @@ QtObject {
     // 窗口底色是否透明（除 Normal 外都由系统背景或 ElaMica 图片绘制底色）。
     readonly property bool transparentWindow: windowDisplayMode !== 0
 
-    // ---- Ela 色表 ----
-    readonly property color primaryNormal: dark ? "#4CC2FF" : "#0067C0"
-    readonly property color primaryHover: dark ? "#47B1E8" : "#1975C5"
-    readonly property color primaryPress: dark ? "#42A1D2" : "#3183CA"
+    // ---- 主题色 ----
+    // 可选主题色：name 名称，light/dark 为浅色/深色主题下的主色（首项为 Ela 默认蓝）。
+    readonly property var accentPresets: [
+        { name: qsTr("蓝"), light: "#0067C0", dark: "#4CC2FF" },
+        { name: qsTr("紫"), light: "#6B4FBB", dark: "#B9A6FF" },
+        { name: qsTr("粉"), light: "#B4009E", dark: "#F28BD8" },
+        { name: qsTr("红"), light: "#C42B1C", dark: "#FF99A4" },
+        { name: qsTr("橙"), light: "#C25400", dark: "#FFA25F" },
+        { name: qsTr("绿"), light: "#107C10", dark: "#6CCB5F" },
+        { name: qsTr("青"), light: "#007C7C", dark: "#4FD1C5" },
+        { name: qsTr("石墨"), light: "#4A5459", dark: "#A8B4BA" }
+    ]
+    readonly property var accentPreset: accentPresets[Math.max(0, Math.min(accentPresets.length - 1, UiSettings.accentIndex))]
+    // 是否正在使用 Windows 强调色。
+    readonly property bool useSystemAccent: UiSettings.followSystemAccent && SystemTheme.systemAccentAvailable
+    // 主色及悬停、按下色：浅色主题逐级变浅，深色主题逐级变暗（比例取自 Ela 默认蓝）。
+    readonly property color primaryNormal: useSystemAccent ? (dark ? SystemTheme.systemAccentDark : SystemTheme.systemAccentLight)
+                                                           : (dark ? accentPreset.dark : accentPreset.light)
+    readonly property color primaryHover: dark ? Qt.darker(primaryNormal, 1.07) : Qt.lighter(primaryNormal, 1.12)
+    readonly property color primaryPress: dark ? Qt.darker(primaryNormal, 1.15) : Qt.lighter(primaryNormal, 1.24)
 
     readonly property color windowBase: dark ? "#202020" : "#ECECEC"
     readonly property color windowCentralStackBase: dark ? "#3C3E3E3E" : "#5AF8F8F8"

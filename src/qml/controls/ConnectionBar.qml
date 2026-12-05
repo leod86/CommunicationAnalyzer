@@ -1,5 +1,5 @@
 // 连接工具栏：位于页面区顶部、与页面内容左对齐，控件间距 6，窄时自动换行。依次为传输方式、端口、
-// 波特率、数据位、校验位、停止位、分隔线、刷新、BLE 特征与连接开关，所有页面可见。
+// 波特率、数据位、校验位、停止位（BLE 模式下端口换成 BleDeviceBox，不显示串口参数）、分隔线、刷新、BLE 特征与连接开关，所有页面可见。
 pragma ComponentBehavior: Bound
 
 import QtQuick
@@ -62,13 +62,13 @@ Item {
             onActivated: Connection.transport = currentValue
         }
 
-        // 端口列表：BLE 设备名称较长，使用更宽的显示区域与弹出列表。
+        // 串口列表。
         ChoiceBox {
             id: portBox
 
+            visible: !connectionBar.bleMode
             width: 140
             height: Theme.controlHeight
-            popupMinWidth: connectionBar.bleMode ? 360 : 0
             model: Connection.ports
             textRole: "text"
             valueRole: "id"
@@ -77,6 +77,15 @@ Item {
             onActivated: Connection.currentPortId = currentValue
             // 下拉展开期间挂起列表刷新，避免当前选择跳动。
             onPopupVisibleChanged: Connection.holdPortList = popupVisible
+        }
+
+        // BLE 设备：持续扫描、点击即连接，宽度随设备名自适应。
+        BleDeviceBox {
+            id: bleDeviceBox
+
+            visible: connectionBar.bleMode
+            maximumWidth: connectionBar.width
+            enabled: !connectionBar.locked
         }
 
         // 波特率。
