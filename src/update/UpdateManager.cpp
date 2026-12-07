@@ -131,8 +131,9 @@ QString describeNetworkFailure(const QNetworkReply* reply, const QByteArray& bod
     const int httpStatus = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
     const QString detail = summarizeFailureBody(body);
 
-    // 连接层失败没有 HTTP 状态码（如断开、超时），以中文结论为主，Qt 的描述作为补充。
-    if (httpStatus == 0)
+    // 连接层失败没有 HTTP 状态码（如断开、超时），以中文结论为主，Qt 的描述作为补充；
+    // 已收到 2xx 后传输中断同样属于连接层失败。
+    if (httpStatus == 0 || (httpStatus >= 200 && httpStatus <= 299))
     {
         const QString errorString = reply->errorString();
         if (errorString.isEmpty() || errorString == QStringLiteral("Unknown error"))
@@ -884,8 +885,10 @@ void UpdateManager::handleInstallerFinished(QNetworkReply* reply)
         }
         else
         {
-            // 连接层错误（无 HTTP 状态码）或服务端临时故障才退避重试。
-            const bool retryable = (httpStatus == 0) || isRetryableDownloadStatus(httpStatus);
+            // 连接层错误（无 HTTP 状态码）、已收到 200/206 后传输中断（断线或传输超时）
+            // 或服务端临时故障才退避重试；中断时 .part 已有字节，重试会带 Range 续传。
+            const bool retryable = (httpStatus == 0) || httpStatus == 200 || httpStatus == 206
+                                   || isRetryableDownloadStatus(httpStatus);
             if (retryable && scheduleInstallerRetry())
             {
                 return;
