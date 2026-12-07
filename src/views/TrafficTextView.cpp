@@ -6,7 +6,17 @@
 #include <QGuiApplication>
 #include <QKeyEvent>
 #include <QMouseEvent>
-#include <QPainter>
+#include <QSGNode>
+#include <QTextCharFormat>
+#include <QTextFragment>
+
+#include <algorithm>
+#include <cmath>
+
+#include <private/qquickitem_p.h>
+#include <private/qquicktextnode_p.h>
+#include <private/qsgadaptationlayer_p.h>
+#include <private/qsgcontext_p.h>
 #include <QRegularExpression>
 #include <QStyleHints>
 #include <QTextBlock>
@@ -35,6 +45,25 @@ const QRegularExpression& directionPattern()
     static const QRegularExpression pattern(
         QStringLiteral("^(?:\\[\\d{2}:\\d{2}:\\d{2}\\.\\d{3}\\]\\s)?(\\[(?:RX|TX)\\])"));
     return pattern;
+}
+
+/*****************************************************
+函数名称：QTextCharFormat fragmentFormatAt(const QTextBlock& block, int position)
+入口参数：block为文本块，position为文档字符位置
+出口参数：该位置所在片段的字符格式，找不到时为空格式
+函数功能：取文档片段上的字符格式（颜色、背景），供分段着色
+*****************************************************/
+QTextCharFormat fragmentFormatAt(const QTextBlock& block, int position)
+{
+    for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it)
+    {
+        const QTextFragment fragment = it.fragment();
+        if (position >= fragment.position() && position < fragment.position() + fragment.length())
+        {
+            return fragment.charFormat();
+        }
+    }
+    return {};
 }
 } // namespace
 
@@ -269,13 +298,12 @@ void TrafficTextLayout::documentChanged(int from, int charsRemoved, int charsAdd
 函数功能：创建视图，接收左键、滚轮与键盘输入
 *****************************************************/
 TrafficTextView::TrafficTextView(QQuickItem* parent)
-    : QQuickPaintedItem(parent)
+    : QQuickItem(parent)
 {
+    setFlag(ItemHasContents, true);
     setAcceptedMouseButtons(Qt::LeftButton);
     setActiveFocusOnTab(true);
     setCursor(Qt::IBeamCursor);
-    setAntialiasing(true);
-    setFillColor(Qt::transparent);
 
     _autoScrollTimer = new QTimer(this);
     _autoScrollTimer->setInterval(kAutoScrollInterval);
@@ -375,6 +403,35 @@ void TrafficTextView::setFont(const QFont& font)
     }
     emit fontChanged();
     scheduleRefresh();
+}
+
+/*****************************************************
+函数名称：QColor TrafficTextView::color() const
+入口参数：无
+出口参数：默认文字色
+函数功能：返回未设置格式文字的默认颜色
+*****************************************************/
+QColor TrafficTextView::color() const
+{
+    return _color;
+}
+
+/*****************************************************
+函数名称：void TrafficTextView::setColor(const QColor& color)
+入口参数：color为默认文字色
+出口参数：无
+函数功能：设置默认文字色并重绘
+*****************************************************/
+void TrafficTextView::setColor(const QColor& color)
+{
+    if (_color == color)
+    {
+        return;
+    }
+
+    _color = color;
+    emit colorChanged();
+    update();
 }
 
 /*****************************************************
@@ -654,37 +711,47 @@ void TrafficTextView::copy()
 }
 
 /*****************************************************
-函数名称：void TrafficTextView::paint(QPainter* painter)
-入口参数：painter为画笔
-出口参数：无
-函数功能：从顶部块起逐块排版并绘制到视图底部，叠加选中区与方向徽标
+函数名称：QSGNode* TrafficTextView::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* data)
+入口参数：oldNode为上一帧的节点，data为更新数据
+出口参数：本帧的根节点
+函数功能：只为可见行重建节点：按片段格式、搜索高亮与选中区分段，先画背景再加原生字形，
+          最后叠加方向徽标；文字走场景图原生渲染，与界面其他文字一样清晰
 *****************************************************/
-void TrafficTextView::paint(QPainter* painter)
+QSGNode* TrafficTextView::updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* data)
 {
+    Q_UNUSED(data)
+    // 节点只覆盖可见行，数量很少，每帧整体重建即可，旧节点连同字形一起释放。
+    delete oldNode;
+
     TrafficTextLayout* layout = textLayout();
-    if (layout == nullptr)
-    {
-        return;
-    }
-
     QTextBlock block = _top.block();
-    if (!block.isValid())
+    if (layout == nullptr || !block.isValid())
     {
-        return;
+        return nullptr;
     }
 
-    painter->setRenderHint(QPainter::TextAntialiasing, true);
+    QSGContext* sceneGraph = QQuickItemPrivate::get(this)->sceneGraphContext();
+    auto* root = new QSGNode;
+    auto* textNode = new QQuickTextNode(this);
+    textNode->setUseNativeRenderer(true);
+    auto* badgeNode = new QSGNode;
+    auto* labelNode = new QQuickTextNode(this);
+    labelNode->setUseNativeRenderer(true);
+    root->appendChildNode(textNode);
+    root->appendChildNode(badgeNode);
+    root->appendChildNode(labelNode);
+
     const int start = selectionStart();
     const int end = selectionEnd();
-    const QRectF clip(0.0, 0.0, width(), height());
-
     QFont badgeFont = _document->defaultFont();
     badgeFont.setBold(true);
 
     layout->ensureBlockLayout(block);
     qreal y = _padding;
+    int firstLine = 0;
     if (_topLine < block.layout()->lineCount())
     {
+        firstLine = _topLine;
         y -= block.layout()->lineAt(_topLine).y();
     }
 
@@ -692,22 +759,115 @@ void TrafficTextView::paint(QPainter* painter)
     {
         const qreal blockHeight = layout->blockHeight(block);
         QTextLayout* textLayout = block.layout();
-        const QPointF origin(_padding, y);
-
-        QList<QTextLayout::FormatRange> selections;
+        const QPointF origin(_padding, std::round(y));
         const int blockStart = block.position();
-        const int selectionFrom = qMax(start, blockStart);
-        const int selectionTo = qMin(end, blockStart + block.length());
+        const QList<QTextLayout::FormatRange> extraFormats = textLayout->formats();
+        const int selectionFrom = qMax(start, blockStart) - blockStart;
+        const int selectionTo = qMin(end, blockStart + block.length()) - blockStart;
+
+        // 分段边界：文档片段、高亮格式与选中区的起止位置（块内偏移）。
+        QList<int> cuts;
+        for (QTextBlock::iterator it = block.begin(); !it.atEnd(); ++it)
+        {
+            const QTextFragment fragment = it.fragment();
+            cuts << fragment.position() - blockStart << fragment.position() - blockStart + fragment.length();
+        }
+        for (const QTextLayout::FormatRange& range : extraFormats)
+        {
+            cuts << range.start << range.start + range.length;
+        }
         if (selectionTo > selectionFrom)
         {
-            QTextLayout::FormatRange range;
-            range.start = selectionFrom - blockStart;
-            range.length = selectionTo - selectionFrom;
-            range.format.setBackground(_selectionColor);
-            range.format.setForeground(_selectedTextColor);
-            selections.append(range);
+            cuts << selectionFrom << selectionTo;
         }
-        textLayout->draw(painter, origin, selections, clip);
+
+        int lastVisibleLine = -1;
+        for (int index = firstLine; index < textLayout->lineCount(); ++index)
+        {
+            const QTextLine line = textLayout->lineAt(index);
+            if (origin.y() + line.y() >= height())
+            {
+                break;
+            }
+            lastVisibleLine = index;
+
+            const int lineStart = line.textStart();
+            const int lineEnd = lineStart + line.textLength();
+            QList<int> points{lineStart, lineEnd};
+            for (const int cut : std::as_const(cuts))
+            {
+                if (cut > lineStart && cut < lineEnd)
+                {
+                    points << cut;
+                }
+            }
+            std::sort(points.begin(), points.end());
+            points.erase(std::unique(points.begin(), points.end()), points.end());
+
+            // 每段的前景/背景：片段格式为底，高亮格式覆盖其上，选中区最后覆盖。
+            struct Segment
+            {
+                int from;
+                int to;
+                QColor foreground;
+                QColor background;
+            };
+            QList<Segment> segments;
+            for (qsizetype point = 0; point + 1 < points.size(); ++point)
+            {
+                Segment segment{points.at(point), points.at(point + 1), _color, QColor()};
+                const QTextCharFormat format = fragmentFormatAt(block, blockStart + segment.from);
+                if (format.hasProperty(QTextFormat::ForegroundBrush))
+                {
+                    segment.foreground = format.foreground().color();
+                }
+                if (format.hasProperty(QTextFormat::BackgroundBrush))
+                {
+                    segment.background = format.background().color();
+                }
+                for (const QTextLayout::FormatRange& range : extraFormats)
+                {
+                    if (segment.from >= range.start && segment.from < range.start + range.length)
+                    {
+                        if (range.format.hasProperty(QTextFormat::ForegroundBrush))
+                        {
+                            segment.foreground = range.format.foreground().color();
+                        }
+                        if (range.format.hasProperty(QTextFormat::BackgroundBrush))
+                        {
+                            segment.background = range.format.background().color();
+                        }
+                    }
+                }
+                if (selectionTo > selectionFrom && segment.from >= selectionFrom && segment.to <= selectionTo)
+                {
+                    segment.foreground = _selectedTextColor;
+                    segment.background = _selectionColor;
+                }
+                segments.append(segment);
+            }
+
+            // 先画整行的背景，再加字形，避免后一段背景盖住前一段的字。
+            for (const Segment& segment : std::as_const(segments))
+            {
+                if (segment.background.isValid() && segment.background.alpha() > 0)
+                {
+                    const qreal left = line.cursorToX(segment.from);
+                    const qreal right = line.cursorToX(segment.to);
+                    textNode->addRectangleNode(QRectF(origin.x() + left, origin.y() + line.y(),
+                                                      right - left, line.height()),
+                                               segment.background);
+                }
+            }
+            for (const Segment& segment : std::as_const(segments))
+            {
+                const QList<QGlyphRun> runs = line.glyphRuns(segment.from, segment.to - segment.from);
+                for (const QGlyphRun& run : runs)
+                {
+                    textNode->addGlyphs(origin, run, segment.foreground);
+                }
+            }
+        }
 
         // 方向徽标：覆盖在 [RX]/[TX] 文字上的圆角底色与白色粗体标签（RX 绿、TX 蓝）。
         const QRegularExpressionMatch match = directionPattern().match(block.text());
@@ -716,7 +876,7 @@ void TrafficTextView::paint(QPainter* painter)
             const int tagStart = match.capturedStart(1);
             const int tagEnd = match.capturedEnd(1);
             const QTextLine line = textLayout->lineForTextPosition(tagStart);
-            if (line.isValid())
+            if (line.isValid() && line.lineNumber() >= firstLine && line.lineNumber() <= lastVisibleLine)
             {
                 const qreal left = line.cursorToX(tagStart);
                 const qreal right = line.cursorToX(tagEnd);
@@ -725,20 +885,30 @@ void TrafficTextView::paint(QPainter* painter)
                                    right - left + 2.0 * kBadgeHorizontalMargin,
                                    line.height() - 2.0 * kBadgeVerticalInset);
                 const bool received = match.capturedView(1) == QLatin1String("[RX]");
-                painter->save();
-                painter->setRenderHint(QPainter::Antialiasing, true);
-                painter->setPen(Qt::NoPen);
-                painter->setBrush(QColor(received ? QStringLiteral("#15803D") : QStringLiteral("#1D4ED8")));
-                painter->drawRoundedRect(badge, kBadgeRadius, kBadgeRadius);
-                painter->setFont(badgeFont);
-                painter->setPen(Qt::white);
-                painter->drawText(badge, Qt::AlignCenter, match.captured(1));
-                painter->restore();
+                QSGInternalRectangleNode* rectangle = sceneGraph->createInternalRectangleNode();
+                rectangle->setRect(badge);
+                rectangle->setColor(QColor(received ? QStringLiteral("#15803D") : QStringLiteral("#1D4ED8")));
+                rectangle->setRadius(kBadgeRadius);
+                rectangle->setAntialiasing(true);
+                rectangle->update();
+                badgeNode->appendChildNode(rectangle);
+
+                QTextLayout label(match.captured(1), badgeFont);
+                label.beginLayout();
+                QTextLine labelLine = label.createLine();
+                labelLine.setLeadingIncluded(true);
+                label.endLayout();
+                const QPointF labelPosition(std::round(badge.center().x() - labelLine.naturalTextWidth() / 2.0),
+                                            std::round(badge.center().y() - labelLine.height() / 2.0));
+                labelNode->addTextLayout(labelPosition, &label, Qt::white);
             }
         }
 
         y += blockHeight;
+        firstLine = 0;
     }
+
+    return root;
 }
 
 /*****************************************************
@@ -749,7 +919,7 @@ void TrafficTextView::paint(QPainter* painter)
 *****************************************************/
 void TrafficTextView::geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry)
 {
-    QQuickPaintedItem::geometryChange(newGeometry, oldGeometry);
+    QQuickItem::geometryChange(newGeometry, oldGeometry);
     if (newGeometry.size() == oldGeometry.size())
     {
         return;

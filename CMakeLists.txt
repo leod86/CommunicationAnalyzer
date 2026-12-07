@@ -102,6 +102,8 @@ target_link_libraries(CommunicationAnalyzer PRIVATE
     Qt${QT_VERSION_MAJOR}::SerialPort
     Qt${QT_VERSION_MAJOR}::Qml
     Qt${QT_VERSION_MAJOR}::Quick
+    # TrafficTextView 用场景图私有文字节点（QQuickTextNode）做原生字形渲染。
+    Qt${QT_VERSION_MAJOR}::QuickPrivate
     Qt${QT_VERSION_MAJOR}::QuickControls2
 )
 
