@@ -105,6 +105,7 @@ Item {
         document: Traffic.document
         font.family: Theme.fontFamily
         font.pointSize: Traffic.fontSize
+        color: Theme.basicText
         selectionColor: Theme.accent
         selectedTextColor: Theme.accentText
         padding: 4

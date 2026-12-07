@@ -6,7 +6,8 @@
 #include <QElapsedTimer>
 #include <QFont>
 #include <QPointer>
-#include <QQuickPaintedItem>
+#include <QQuickItem>
+#include <QTextLayout>
 #include <QTextCursor>
 #include <deque>
 #include <qqmlintegration.h>
@@ -57,9 +58,10 @@ private:
 /*****************************************************
 类名称：TrafficTextView
 类功能：收发记录自绘视图。参照 QPlainTextEdit：按行滚动、只排版和绘制可见块，
-        支持鼠标/键盘选择、复制、方向徽标与 Ctrl+滚轮缩放，内存与文档长度无关地稳定
+        支持鼠标/键盘选择、复制、方向徽标与 Ctrl+滚轮缩放，内存与文档长度无关地稳定。
+        文字用场景图原生字形节点渲染（与界面其他文字一样的 ClearType），每帧只为可见行建节点
 *****************************************************/
-class TrafficTextView : public QQuickPaintedItem
+class TrafficTextView : public QQuickItem
 {
     Q_OBJECT
     QML_ELEMENT
@@ -70,6 +72,8 @@ class TrafficTextView : public QQuickPaintedItem
     Q_PROPERTY(QFont font READ font WRITE setFont NOTIFY fontChanged FINAL)
     // 选中背景色。
     Q_PROPERTY(QColor selectionColor READ selectionColor WRITE setSelectionColor NOTIFY selectionColorChanged FINAL)
+    // 未设置格式文字的默认颜色。
+    Q_PROPERTY(QColor color READ color WRITE setColor NOTIFY colorChanged FINAL)
     // 选中文字色。
     Q_PROPERTY(QColor selectedTextColor READ selectedTextColor WRITE setSelectedTextColor
                    NOTIFY selectedTextColorChanged FINAL)
@@ -100,6 +104,9 @@ public:
     // 返回/设置字体。
     QFont font() const;
     void setFont(const QFont& font);
+    // 返回/设置默认文字色。
+    QColor color() const;
+    void setColor(const QColor& color);
     // 返回/设置选中背景色。
     QColor selectionColor() const;
     void setSelectionColor(const QColor& color);
@@ -132,14 +139,13 @@ public:
     // 复制选中文字到剪贴板。
     Q_INVOKABLE void copy();
 
-    // 绘制可见块、选中区与方向徽标。
-    void paint(QPainter* painter) override;
-
 signals:
     // 文档变化信号。
     void documentChanged();
     // 字体变化信号。
     void fontChanged();
+    // 默认文字色变化信号。
+    void colorChanged();
     // 选中背景色变化信号。
     void selectionColorChanged();
     // 选中文字色变化信号。
@@ -154,6 +160,8 @@ signals:
     void zoomRequested(int steps);
 
 protected:
+    // 为可见行建立背景、字形与方向徽标节点。
+    QSGNode* updatePaintNode(QSGNode* oldNode, UpdatePaintNodeData* data) override;
     // 尺寸变化时更新换行宽度。
     void geometryChange(const QRectF& newGeometry, const QRectF& oldGeometry) override;
     // 帧前统一刷新行数统计与滚动状态。
@@ -199,6 +207,7 @@ private:
 
     QPointer<QTextDocument> _document;   // 显示的文档
     QFont _font;                          // 正文字体
+    QColor _color{QColor(Qt::black)};                              // 默认文字色
     QColor _selectionColor{QColor(QStringLiteral("#0067C0"))};     // 选中背景色
     QColor _selectedTextColor{QColor(QStringLiteral("#FFFFFF"))};  // 选中文字色
     qreal _padding{4.0};                  // 内边距
